@@ -1,0 +1,9 @@
+# Secrets locaux
+src/main/resources/application-local.yml
+**/application-local.yml
+
+# Build Maven
+target/
+
+# Stockage local runtime (uploads, médias générés)
+build/
