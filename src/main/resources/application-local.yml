@@ -1,0 +1,15 @@
+# Profil Spring "local" — chargé uniquement si SPRING_PROFILES_ACTIVE=local
+# Ne pas committer (voir .gitignore à la racine du dépôt).
+
+deepseek:
+  api-key: sk-b13a5d0534a44660a393f6a92549ec0b
+
+grok:
+  api-key: xai-pFY0nSYqCJLPfzsbyTASaWv3L6sS6yz6zq9vQvokbchkO6PELqfEEpe7Wt5BWx7l6Biy2iwyEzgIari0
+  model: grok-4.3
+
+nano-banana:
+  api-key: AIzaSyAWOXZzqflz99Dn_KkXzIa8k0SkSQlkx9w
+
+falas:
+  api-key: f9d0b1f6-75b8-4d3e-b4c4-bd307d5f1d6e:4f77c9afad550e95ec6d9a1b3739eaf1

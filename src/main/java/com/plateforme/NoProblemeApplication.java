@@ -1,0 +1,31 @@
+package com.plateforme;
+
+import com.plateforme.ai.config.FalasProperties;
+import com.plateforme.ai.config.GrokProperties;
+import com.plateforme.ai.config.NanoBananaProperties;
+import com.plateforme.ecosystem.config.DeepSeekProperties;
+import com.plateforme.ecosystem.config.R2StorageProperties;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.data.jpa.repository.config.EnableJpaAuditing;
+import org.springframework.scheduling.annotation.EnableAsync;
+import org.springframework.scheduling.annotation.EnableScheduling;
+
+@SpringBootApplication
+@EnableJpaAuditing
+@EnableScheduling
+@EnableAsync
+@EnableConfigurationProperties({
+        DeepSeekProperties.class,
+        R2StorageProperties.class,
+        GrokProperties.class,
+        NanoBananaProperties.class,
+        FalasProperties.class
+})
+public class NoProblemeApplication {
+
+    public static void main(String[] args) {
+        SpringApplication.run(NoProblemeApplication.class, args);
+    }
+}
