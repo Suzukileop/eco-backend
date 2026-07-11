@@ -1,7 +1,10 @@
 package com.plateforme.ecosystem.config;
 
+import com.plateforme.auth.security.CurrentUserUtil;
 import com.plateforme.auth.security.JwtUtils;
 import com.plateforme.auth.security.UserDetailsServiceImpl;
+import com.plateforme.messaging.service.MessagingParticipantGuard;
+import com.plateforme.user.entity.User;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Configuration;
@@ -15,10 +18,15 @@ import org.springframework.messaging.support.ChannelInterceptor;
 import org.springframework.messaging.support.MessageHeaderAccessor;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.userdetails.UserDetails;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.util.StringUtils;
 import org.springframework.web.socket.config.annotation.EnableWebSocketMessageBroker;
 import org.springframework.web.socket.config.annotation.StompEndpointRegistry;
 import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerConfigurer;
+
+import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 @Configuration
 @EnableWebSocketMessageBroker
@@ -26,8 +34,15 @@ import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerCo
 @Slf4j
 public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
+    private static final Pattern CONVERSATION_TOPIC =
+            Pattern.compile("^/topic/conversations/([0-9a-fA-F-]{36})(?:/.*)?$");
+
+    private static final Pattern CONVERSATION_APP =
+            Pattern.compile("^/app/conversations/([0-9a-fA-F-]{36})(?:/.*)?$");
+
     private final JwtUtils jwtUtils;
     private final UserDetailsServiceImpl userDetailsService;
+    private final MessagingParticipantGuard participantGuard;
 
     @Override
     public void registerStompEndpoints(StompEndpointRegistry registry) {
@@ -72,6 +87,39 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                         }
                     } else {
                         log.debug("Connexion WebSocket sans token (anonyme)");
+                    }
+                }
+
+                if (accessor != null && StompCommand.SUBSCRIBE.equals(accessor.getCommand())) {
+                    String destination = accessor.getDestination();
+                    if (destination != null) {
+                        Matcher matcher = CONVERSATION_TOPIC.matcher(destination);
+                        if (matcher.matches() && accessor.getUser() != null) {
+                            UUID conversationId = UUID.fromString(matcher.group(1));
+                            User user = CurrentUserUtil.requireUser(accessor.getUser());
+                            if (!participantGuard.isActiveParticipant(conversationId, user.getId())) {
+                                log.debug("SUBSCRIBE denied conversation={} user={}", conversationId, user.getId());
+                                return null;
+                            }
+                        }
+                    }
+                }
+
+                if (accessor != null && StompCommand.SEND.equals(accessor.getCommand())) {
+                    String destination = accessor.getDestination();
+                    if (destination != null) {
+                        Matcher matcher = CONVERSATION_APP.matcher(destination);
+                        if (matcher.matches()) {
+                            if (accessor.getUser() == null) {
+                                throw new AccessDeniedException("Authentication required");
+                            }
+                            UUID conversationId = UUID.fromString(matcher.group(1));
+                            User user = CurrentUserUtil.requireUser(accessor.getUser());
+                            if (!participantGuard.isActiveParticipant(conversationId, user.getId())) {
+                                log.debug("SEND denied conversation={} user={}", conversationId, user.getId());
+                                return null;
+                            }
+                        }
                     }
                 }
 

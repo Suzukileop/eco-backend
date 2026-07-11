@@ -155,6 +155,17 @@ public class SchedulerEcosystemService {
         return scheduledPostRepository.findByClient_IdAndStatus(clientId, postStatus, pageable).map(this::toResponse);
     }
 
+    @Transactional(readOnly = true)
+    public Page<ScheduledPostResponse> getPostsByNicheRequest(UUID clientId, UUID requestId, Pageable pageable) {
+        nicheRequestRepository.findByIdAndClient_Id(requestId, clientId)
+                .orElseThrow(() -> new BusinessException("NICHE_REQUEST_NOT_FOUND",
+                        "Demande introuvable"));
+
+        return scheduledPostRepository
+                .findByNicheRequest_IdAndClient_Id(requestId, clientId, pageable)
+                .map(this::toResponse);
+    }
+
     @Transactional
     public void cancelPost(UUID clientId, UUID postId) {
         ScheduledPost post = scheduledPostRepository.findById(postId)
@@ -231,8 +242,8 @@ public class SchedulerEcosystemService {
         notificationService.createAndSend(
                 clientId,
                 "POST_PUBLISHED",
-                "Publication réussie",
-                "Votre contenu a été publié sur " + post.getPlatform(),
+                "Published successfully",
+                "Your content was published on " + post.getPlatform(),
                 "BOTH",
                 postId
         );
@@ -254,8 +265,8 @@ public class SchedulerEcosystemService {
         notificationService.createAndSend(
                 clientId,
                 "POST_FAILED",
-                "Échec de publication",
-                "Échec publication sur " + post.getPlatform() + " : " + errorMsg,
+                "Publication failed",
+                "Failed to publish on " + post.getPlatform() + ": " + errorMsg,
                 "PLATFORM",
                 postId
         );
@@ -311,6 +322,7 @@ public class SchedulerEcosystemService {
                 p.getContentType(),
                 p.getCaption(),
                 p.getNicheRef(),
+                p.getDeliveryNumber(),
                 p.getScheduledAt(),
                 p.getStatus(),
                 p.getPublishedAt(),

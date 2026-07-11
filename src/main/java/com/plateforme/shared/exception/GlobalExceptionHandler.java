@@ -14,7 +14,6 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 import com.plateforme.credits.exception.InsufficientCreditsException;
-import com.stripe.exception.SignatureVerificationException;
 
 import java.time.LocalDateTime;
 import java.util.HashMap;
@@ -97,7 +96,11 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(BusinessException.class)
     public ResponseEntity<ErrorResponse> handleBusinessException(
             BusinessException ex, HttpServletRequest request) {
-        log.warn("Erreur métier [{}]: {}", ex.getCode(), ex.getMessage());
+        if ("ATTACHMENT_NOT_FOUND".equals(ex.getCode())) {
+            log.debug("Business [{}]: {}", ex.getCode(), ex.getMessage());
+        } else {
+            log.warn("Erreur métier [{}]: {}", ex.getCode(), ex.getMessage());
+        }
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body(buildError(HttpStatus.BAD_REQUEST, ex.getCode(), ex.getMessage(), request));
     }
@@ -110,13 +113,6 @@ public class GlobalExceptionHandler {
                 .body(buildError(HttpStatus.SERVICE_UNAVAILABLE, "Service Unavailable", ex.getMessage(), request));
     }
 
-    @ExceptionHandler(SignatureVerificationException.class)
-    public ResponseEntity<ErrorResponse> handleStripeSignature(
-            SignatureVerificationException ex, HttpServletRequest request) {
-        log.warn("Signature Stripe invalide: {}", ex.getMessage());
-        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                .body(buildError(HttpStatus.BAD_REQUEST, "Invalid Signature", "Signature webhook invalide", request));
-    }
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ErrorResponse> handleGenericException(

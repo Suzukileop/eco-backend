@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.plateforme.auth.security.AuthTokenFilter;
 import com.plateforme.auth.security.UserDetailsServiceImpl;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.authentication.AuthenticationManager;
@@ -24,8 +25,11 @@ import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
 import java.time.LocalDateTime;
+import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 @Configuration
 @EnableWebSecurity
@@ -37,10 +41,11 @@ public class SecurityConfig {
     private final AuthTokenFilter authTokenFilter;
 
     @Bean
-    public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+    public SecurityFilterChain filterChain(HttpSecurity http, CorsConfigurationSource corsConfigurationSource)
+            throws Exception {
         http
                 .csrf(AbstractHttpConfigurer::disable)
-                .cors(cors -> cors.configurationSource(corsConfigurationSource()))
+                .cors(cors -> cors.configurationSource(corsConfigurationSource))
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .exceptionHandling(ex -> ex
                         .authenticationEntryPoint((request, response, authException) -> {
@@ -56,14 +61,22 @@ public class SecurityConfig {
                         })
                 )
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers(HttpMethod.GET, "/api/marketplace/**").permitAll()
+                        .requestMatchers("/api/marketplace/purchases/**").authenticated()
+                        .requestMatchers(HttpMethod.POST, "/api/marketplace/products/*/purchase").authenticated()
+                        .requestMatchers(HttpMethod.GET, "/api/marketplace/creators/**").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/marketplace/creators/*/view").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/marketplace/contents/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/marketplace/products/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/marketplace/social/reactions/counts").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/marketplace/social/comments").permitAll()
                         /** Fichiers démo/refs servis par URL (img/video n'envoient pas le JWT) */
                         .requestMatchers(HttpMethod.GET, "/api/storage/**").permitAll()
-                        .requestMatchers(HttpMethod.POST, "/api/payments/webhook/stripe").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/payments/webhook/vpi").permitAll()
                         .requestMatchers(
                                 "/api/auth/signup",
                                 "/api/auth/login",
                                 "/api/auth/refresh",
+                                "/api/auth/oauth/**",
                                 "/swagger-ui.html",
                                 "/swagger-ui/**",
                                 "/api-docs/**",
@@ -71,6 +84,7 @@ public class SecurityConfig {
                                 "/ws/**"
                         ).permitAll()
                         .requestMatchers("/api/chat/**").authenticated()
+                        .requestMatchers("/api/messaging/**").authenticated()
                         .requestMatchers("/api/ecosystem/**").authenticated()
                         .requestMatchers("/api/agent/**").authenticated()
                         .requestMatchers("/api/notifications/**").authenticated()
@@ -90,9 +104,11 @@ public class SecurityConfig {
     }
 
     @Bean
-    public CorsConfigurationSource corsConfigurationSource() {
+    public CorsConfigurationSource corsConfigurationSource(
+            @Value("${app.frontend-url:http://localhost:3000}") String frontendUrl,
+            @Value("${app.cors-extra-origins:}") String corsExtraOrigins) {
         CorsConfiguration configuration = new CorsConfiguration();
-        configuration.setAllowedOrigins(List.of("http://localhost:3000"));
+        configuration.setAllowedOrigins(resolveCorsOrigins(frontendUrl, corsExtraOrigins));
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"));
         configuration.setAllowedHeaders(List.of("*"));
         configuration.setAllowCredentials(true);
@@ -101,6 +117,26 @@ public class SecurityConfig {
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/**", configuration);
         return source;
+    }
+
+    private static List<String> resolveCorsOrigins(String frontendUrl, String corsExtraOrigins) {
+        Set<String> origins = new LinkedHashSet<>();
+        origins.add("http://localhost:3000");
+        if (frontendUrl != null && !frontendUrl.isBlank()) {
+            origins.add(stripTrailingSlash(frontendUrl.trim()));
+        }
+        if (corsExtraOrigins != null && !corsExtraOrigins.isBlank()) {
+            Arrays.stream(corsExtraOrigins.split(","))
+                    .map(String::trim)
+                    .filter(origin -> !origin.isEmpty())
+                    .map(SecurityConfig::stripTrailingSlash)
+                    .forEach(origins::add);
+        }
+        return List.copyOf(origins);
+    }
+
+    private static String stripTrailingSlash(String url) {
+        return url.endsWith("/") ? url.substring(0, url.length() - 1) : url;
     }
 
     @Bean

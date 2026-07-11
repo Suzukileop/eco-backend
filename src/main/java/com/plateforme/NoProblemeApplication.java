@@ -5,6 +5,7 @@ import com.plateforme.ai.config.GrokProperties;
 import com.plateforme.ai.config.NanoBananaProperties;
 import com.plateforme.ecosystem.config.DeepSeekProperties;
 import com.plateforme.ecosystem.config.R2StorageProperties;
+import com.plateforme.shared.ratelimit.RateLimitProperties;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -21,7 +22,8 @@ import org.springframework.scheduling.annotation.EnableScheduling;
         R2StorageProperties.class,
         GrokProperties.class,
         NanoBananaProperties.class,
-        FalasProperties.class
+        FalasProperties.class,
+        RateLimitProperties.class
 })
 public class NoProblemeApplication {
 

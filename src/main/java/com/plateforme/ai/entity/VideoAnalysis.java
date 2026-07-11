@@ -54,6 +54,9 @@ public class VideoAnalysis {
     @Column(name = "text_variant_theme", columnDefinition = "TEXT")
     private String textVariantTheme;
 
+    @Column(name = "images_per_segment", nullable = false)
+    private Integer imagesPerSegment = 3;
+
     @Column(name = "segments_count")
     private Integer segmentsCount;
 
@@ -86,6 +89,9 @@ public class VideoAnalysis {
         }
         if (textVariants == null) {
             textVariants = new ArrayList<>();
+        }
+        if (imagesPerSegment == null) {
+            imagesPerSegment = 3;
         }
     }
 

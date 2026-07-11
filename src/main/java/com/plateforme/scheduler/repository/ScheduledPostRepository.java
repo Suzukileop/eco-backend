@@ -36,6 +36,14 @@ public interface ScheduledPostRepository extends JpaRepository<ScheduledPost, UU
             LocalDateTime startInclusive,
             LocalDateTime endExclusive);
 
+    Page<ScheduledPost> findByNicheRequest_IdAndClient_Id(
+            UUID nicheRequestId,
+            UUID clientId,
+            Pageable pageable);
+
+    @Query("SELECT COALESCE(MAX(sp.deliveryNumber), 0) FROM ScheduledPost sp WHERE sp.nicheRequest.id = :nicheRequestId")
+    int findMaxDeliveryNumberByNicheRequestId(@Param("nicheRequestId") UUID nicheRequestId);
+
     @Query("SELECT sp.platform, COUNT(sp) FROM ScheduledPost sp WHERE sp.client.id = :clientId GROUP BY sp.platform")
     List<Object[]> countPostsByPlatformForClient(@Param("clientId") UUID clientId);
 }

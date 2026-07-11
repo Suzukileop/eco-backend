@@ -5,7 +5,6 @@ import com.plateforme.ecosystem.entity.NicheRequest;
 import com.plateforme.ecosystem.entity.NicheStatus;
 import com.plateforme.ecosystem.repository.NicheRequestRepository;
 import com.plateforme.ecosystem.storage.StorageService;
-import com.plateforme.marketplace.repository.ContentPostRepository;
 import com.plateforme.scheduler.repository.ScheduledConfigRepository;
 import com.plateforme.shared.exception.BusinessException;
 import com.plateforme.shared.service.NotificationService;
@@ -47,9 +46,6 @@ class EcosystemServiceTest {
     private PlatformConfigService platformConfigService;
 
     @Mock
-    private ContentPostRepository contentPostRepository;
-
-    @Mock
     private StorageService storageService;
 
     @Mock
@@ -71,14 +67,13 @@ class EcosystemServiceTest {
     }
 
     @Test
-    @DisplayName("submitNicheRequest : MCT, notif agents, code et montant")
+    @DisplayName("submitNicheRequest : MCT, pas de notif agents avant confirmation bot")
     void submitNicheRequest_success() {
         NicheRequestFormDto dto = new NicheRequestFormDto(
                 "Thème", "Description longue", "FR", 3,
                 List.of("INSTAGRAM"), "MCT", "MCT-AB12", null
         );
         when(userRepository.findByIdAndDeletedAtIsNull(clientId)).thenReturn(Optional.of(client));
-        when(contentPostRepository.existsByExternalRefAndIsPublicTrue("MCT-AB12")).thenReturn(true);
         when(uniqueCodeGenerator.generate()).thenReturn("MCT-XY00");
         when(platformConfigService.calculateMonthlyAmount(3)).thenReturn(12_000);
         when(nicheRequestRepository.save(any(NicheRequest.class))).thenAnswer(i -> i.getArgument(0));
@@ -88,21 +83,7 @@ class EcosystemServiceTest {
         assertThat(res.uniqueCode()).isEqualTo("MCT-XY00");
         assertThat(res.status()).isEqualTo("PENDING");
         assertThat(res.monthlyAmountCents()).isEqualTo(12_000);
-        verify(notificationService).sendBulkToRole(eq("ROLE_AGENT"), anyString(), anyString(), anyString());
-    }
-
-    @Test
-    @DisplayName("submitNicheRequest : MCT inconnu")
-    void submitNicheRequest_invalidMct() {
-        NicheRequestFormDto dto = new NicheRequestFormDto(
-                "T", "D", "FR", 2, List.of("YOUTUBE"), "MCT", "MCT-ZZ99", null
-        );
-        when(userRepository.findByIdAndDeletedAtIsNull(clientId)).thenReturn(Optional.of(client));
-        when(contentPostRepository.existsByExternalRefAndIsPublicTrue("MCT-ZZ99")).thenReturn(false);
-
-        assertThatThrownBy(() -> ecosystemService.submitNicheRequest(clientId, dto))
-                .isInstanceOf(BusinessException.class)
-                .hasFieldOrPropertyWithValue("code", "MCT_NOT_FOUND");
+        verify(notificationService, never()).sendBulkToRole(anyString(), anyString(), anyString(), anyString());
     }
 
     @Test
@@ -153,12 +134,13 @@ class EcosystemServiceTest {
     }
 
     @Test
-    @DisplayName("confirmBotChat : bot_confirmed")
+    @DisplayName("confirmBotChat : bot_confirmed + notifications agent et client")
     void confirmBotChat_setsFlag() {
         UUID rid = UUID.randomUUID();
         NicheRequest nr = new NicheRequest();
         nr.setId(rid);
         nr.setClient(client);
+        nr.setNicheTheme("Fitness");
         nr.setStatus(NicheStatus.PENDING);
         nr.setBotConfirmed(false);
         when(nicheRequestRepository.findByIdAndClient_Id(rid, clientId)).thenReturn(Optional.of(nr));
@@ -169,5 +151,9 @@ class EcosystemServiceTest {
 
         assertThat(res.botConfirmed()).isTrue();
         assertThat(nr.getBotConfirmedAt()).isNotNull();
+        verify(notificationService).sendBulkToRole(
+                eq("ROLE_AGENT"), eq("NICHE_WAITING_VALIDATION"), anyString(), anyString(), eq(rid));
+        verify(notificationService).createAndSend(
+                eq(clientId), eq("NICHE_PENDING_MODEL"), anyString(), anyString(), eq("PLATFORM"), eq(rid));
     }
 }

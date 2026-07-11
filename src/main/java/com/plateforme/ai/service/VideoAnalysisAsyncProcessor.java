@@ -76,7 +76,11 @@ public class VideoAnalysisAsyncProcessor {
                 if (seg.getImagePrompt() == null || seg.getImagePrompt().isBlank()) {
                     continue;
                 }
-                List<String> imageUrls = nanaBananaImageService.generateImages(seg.getId(), seg.getImagePrompt());
+                int imagesPerSegment = analysis.getImagesPerSegment() != null
+                        ? analysis.getImagesPerSegment()
+                        : 3;
+                List<String> imageUrls = nanaBananaImageService.generateImages(
+                        seg.getId(), seg.getImagePrompt(), imagesPerSegment);
                 seg.setGeneratedImages(imageUrls);
                 totalCreditsImages += imageUrls.size() * COST_PER_IMAGE;
                 videoSegmentRepository.save(seg);

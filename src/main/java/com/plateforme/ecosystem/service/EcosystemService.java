@@ -8,7 +8,6 @@ import com.plateforme.ecosystem.entity.PaymentStatus;
 import com.plateforme.ecosystem.entity.RefType;
 import com.plateforme.ecosystem.repository.NicheRequestRepository;
 import com.plateforme.ecosystem.storage.StorageService;
-import com.plateforme.marketplace.repository.ContentPostRepository;
 import com.plateforme.scheduler.entity.ScheduledConfig;
 import com.plateforme.scheduler.repository.ScheduledConfigRepository;
 import com.plateforme.shared.exception.BusinessException;
@@ -48,7 +47,6 @@ public class EcosystemService {
     private final NotificationService notificationService;
     private final UniqueCodeGenerator uniqueCodeGenerator;
     private final PlatformConfigService platformConfigService;
-    private final ContentPostRepository contentPostRepository;
     private final StorageService storageService;
     private final ScheduledConfigRepository scheduledConfigRepository;
 
@@ -86,13 +84,6 @@ public class EcosystemService {
         nr.setPaymentStatus(PaymentStatus.UNPAID);
 
         nicheRequestRepository.save(nr);
-
-        notificationService.sendBulkToRole(
-                "ROLE_AGENT",
-                "NICHE_REQUEST_NEW",
-                "Nouvelle demande de niche",
-                "Un client a soumis une nouvelle demande : " + dto.nicheTheme()
-        );
 
         log.info("Demande niche créée id={} code={}", nr.getId(), uniqueCode);
 
@@ -146,6 +137,25 @@ public class EcosystemService {
         nr.setBotConfirmed(true);
         nr.setBotConfirmedAt(LocalDateTime.now());
         nicheRequestRepository.save(nr);
+
+        String theme = nr.getNicheTheme() != null ? nr.getNicheTheme() : "your niche";
+
+        notificationService.sendBulkToRole(
+                "ROLE_AGENT",
+                "NICHE_WAITING_VALIDATION",
+                "Niche awaiting validation model",
+                "The client confirmed \"" + theme + "\". Prepare the validation model.",
+                nr.getId()
+        );
+
+        notificationService.createAndSend(
+                clientId,
+                "NICHE_PENDING_MODEL",
+                "Request submitted",
+                "Your niche \"" + theme + "\" is being processed. You will be notified when the validation model is ready.",
+                "PLATFORM",
+                nr.getId()
+        );
 
         return toResponse(nr, scheduledConfigRepository.findByNicheRequest_Id(nr.getId()).orElse(null));
     }
@@ -275,9 +285,6 @@ public class EcosystemService {
                 String code = dto.refMctCode();
                 if (code == null || !code.matches("MCT-[A-Z0-9]{4}")) {
                     throw new BusinessException("INVALID_MCT_CODE", "Code modèle invalide (format MCT-XXXX)");
-                }
-                if (!contentPostRepository.existsByExternalRefAndIsPublicTrue(code)) {
-                    throw new BusinessException("MCT_NOT_FOUND", "Code modèle inconnu ou non public");
                 }
             }
             case URL -> {

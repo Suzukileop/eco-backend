@@ -30,17 +30,30 @@ public class ContentPost {
     @JoinColumn(name = "creator_id", nullable = false)
     private User creator;
 
-    @Column(nullable = false, length = 300)
+    @Column(length = 300)
     private String title;
 
     @Column(length = 100)
     private String genre;
 
-    @Column(name = "media_url", nullable = false, length = 500)
+    @Column(name = "media_url", length = 500)
     private String mediaUrl;
 
-    @Column(name = "thumbnail_url", length = 500)
-    private String thumbnailUrl;
+    @Column(name = "media_type", nullable = false, length = 20)
+    private String mediaType = "FILE";
+
+    @Column(name = "text_color", length = 20)
+    private String textColor;
+
+    @Column(name = "mood_label", length = 100)
+    private String moodLabel;
+
+    @Column(name = "mood_emoji", length = 20)
+    private String moodEmoji;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "tagged_user_ids", columnDefinition = "jsonb", nullable = false)
+    private List<UUID> taggedUserIds = new ArrayList<>();
 
     @Column(columnDefinition = "TEXT")
     private String description;
@@ -52,11 +65,15 @@ public class ContentPost {
     @Column(name = "tools_used", columnDefinition = "jsonb")
     private List<String> toolsUsed = new ArrayList<>();
 
-    @Column(name = "external_ref", length = 50)
-    private String externalRef;
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(columnDefinition = "jsonb", nullable = false)
+    private List<String> tags = new ArrayList<>();
 
     @Column(name = "is_public", nullable = false)
     private Boolean isPublic = true;
+
+    @Column(name = "comments_enabled", nullable = false)
+    private Boolean commentsEnabled = true;
 
     @Column(nullable = false)
     private Integer views = 0;
@@ -66,6 +83,12 @@ public class ContentPost {
 
     @Column(name = "deleted_at")
     private LocalDateTime deletedAt;
+
+    @Column(name = "archived_at")
+    private LocalDateTime archivedAt;
+
+    @Column(name = "pinned_at")
+    private LocalDateTime pinnedAt;
 
     @Column(name = "created_at", updatable = false)
     private LocalDateTime createdAt;
@@ -78,6 +101,15 @@ public class ContentPost {
         createdAt = LocalDateTime.now();
         if (toolsUsed == null) {
             toolsUsed = new ArrayList<>();
+        }
+        if (tags == null) {
+            tags = new ArrayList<>();
+        }
+        if (taggedUserIds == null) {
+            taggedUserIds = new ArrayList<>();
+        }
+        if (mediaType == null || mediaType.isBlank()) {
+            mediaType = "FILE";
         }
     }
 

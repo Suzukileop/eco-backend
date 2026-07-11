@@ -31,18 +31,35 @@ spring:
       max-file-size: 500MB
       max-request-size: 520MB
 
+rate-limit:
+  # Requêtes maximum par fenêtre (1 minute) par clé
+  marketplace-public-read: 300   # GET publics : produit, reviews, similar, créateurs
+  marketplace-auth-read: 120     # GET authentifiés : ownership, reviews/me, likes perso
+  marketplace-write: 30          # POST : view, reaction, review, achat
+  auth-refresh: 120              # Augmenté : plusieurs onglets/fenêtres légitimes en parallèle
+  auth-login: 5
+  auth-signup: 3
+
 app:
   # Expéditeur vérifié chez le fournisseur SMTP (Brevo, etc.). Si vide, spring.mail.username est utilisé.
   mail:
     from: ${MAIL_FROM:}
-  # true + STRIPE_SECRET_KEY absent : checkout écosystème simulé (activation sans Stripe). Défaut false.
+  # true sans clés VPI : checkout écosystème simulé (activation sans paiement réel). Défaut false.
   payment:
-    simulate-without-stripe: ${PAYMENT_SIMULATE_WITHOUT_STRIPE:false}
+    simulate-without-vpi: ${PAYMENT_SIMULATE_WITHOUT_VPI:${PAYMENT_SIMULATE_WITHOUT_STRIPE:false}}
+  backend-public-url: ${BACKEND_PUBLIC_URL:http://localhost:8080}
   jwt:
     secret: ${JWT_SECRET:dev-secret-key-minimum-256-bits-change-in-production}
     expiration: 900000
     refresh-expiration: 604800000
   frontend-url: ${FRONTEND_URL:http://localhost:3000}
+  # Origines CORS supplémentaires (séparées par des virgules), ex. http://192.168.1.42:3000
+  cors-extra-origins: ${CORS_EXTRA_ORIGINS:}
+  oauth:
+    google:
+      client-id: ${GOOGLE_CLIENT_ID:}
+      client-secret: ${GOOGLE_CLIENT_SECRET:}
+      redirect-uri: ${GOOGLE_REDIRECT_URI:http://localhost:8080/api/auth/oauth/google/callback}
   storage:
     local-dir: ${STORAGE_LOCAL_DIR:./build/storage-uploads}
     # Base URL utilisée pour construire demoContentUrl / refFileUrl en mode local (voir LocalDevStorageService)
@@ -91,9 +108,14 @@ deepseek:
   # true = réponses de secours si pas de clé (uniquement dev / démo, pas la vraie IA)
   stub-without-key: false
 
-stripe:
-  secret-key: ${STRIPE_SECRET_KEY:}
-  webhook-secret: ${STRIPE_WEBHOOK_SECRET:}
+vpi:
+  client-id: ${VPI_CLIENT_ID:}
+  client-secret: ${VPI_CLIENT_SECRET:}
+  key-secret: ${VPI_KEY_SECRET:}
+  environment: ${VPI_ENV:PREPROD}
+  payment-method: ${VPI_PAYMENT_METHOD:mobile_money}
+  currency: ${VPI_CURRENCY:MGA}
+  eur-to-mga-rate: ${VPI_EUR_TO_MGA_RATE:4920}
 
 springdoc:
   api-docs:
@@ -102,12 +124,12 @@ springdoc:
     path: /swagger-ui.html
 
 ---
-# Profil local : sans STRIPE_SECRET_KEY, le checkout écosystème est simulé (plus d’erreur STRIPE_NOT_CONFIGURED).
-# Désactiver : PAYMENT_SIMULATE_WITHOUT_STRIPE=false
+# Profil local : sans clés VPI, le checkout écosystème est simulé.
+# Désactiver : PAYMENT_SIMULATE_WITHOUT_VPI=false
 spring:
   config:
     activate:
       on-profile: local
 app:
   payment:
-    simulate-without-stripe: ${PAYMENT_SIMULATE_WITHOUT_STRIPE:true}
+    simulate-without-vpi: ${PAYMENT_SIMULATE_WITHOUT_VPI:${PAYMENT_SIMULATE_WITHOUT_STRIPE:true}}

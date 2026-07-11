@@ -14,6 +14,7 @@ public record ScheduledPostResponse(
         ContentType contentType,
         String caption,
         String nicheRef,
+        Integer deliveryNumber,
         LocalDateTime scheduledAt,
         PostStatus status,
         LocalDateTime publishedAt,

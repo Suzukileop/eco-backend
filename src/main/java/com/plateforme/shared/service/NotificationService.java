@@ -30,19 +30,24 @@ public class NotificationService {
     @Transactional
     public void createAndSend(UUID userId, String type, String title, String message,
                               String channelStr, UUID refId) {
+        createAndSend(userId, type, title, message, channelStr, refId, null);
+    }
+
+    @Transactional
+    public void createAndSend(UUID userId, String type, String title, String message,
+                              String channelStr, UUID refId, UUID refSecondaryId) {
         User user = userRepository.findByIdAndDeletedAtIsNull(userId)
                 .orElseThrow(() -> new BusinessException("USER_NOT_FOUND",
                         "Utilisateur introuvable : " + userId));
 
         String normalized = channelStr != null ? channelStr.trim().toUpperCase() : "PLATFORM";
 
-        // BOTH : notification plateforme persistée + envoi email (MailDeliveryService)
         if ("BOTH".equals(normalized)) {
-            Notification notification = buildNotification(user, type, title, message, refId,
+            Notification notification = buildNotification(user, type, title, message, refId, refSecondaryId,
                     Notification.Channel.PLATFORM);
             notificationRepository.save(notification);
             sendEmailNonBlocking(user, title, message);
-            log.debug("Notification BOTH pour user={} type={}", userId, type);
+            log.debug("Notification BOTH pour user={} type={} refSecondary={}", userId, type, refSecondaryId);
             return;
         }
 
@@ -51,14 +56,15 @@ public class NotificationService {
             default -> Notification.Channel.PLATFORM;
         };
 
-        Notification notification = buildNotification(user, type, title, message, refId, channel);
+        Notification notification = buildNotification(user, type, title, message, refId, refSecondaryId, channel);
         notificationRepository.save(notification);
 
         if ("EMAIL".equals(normalized)) {
             sendEmailNonBlocking(user, title, message);
         }
 
-        log.debug("Notification créée pour user={} type={} channel={}", userId, type, channel);
+        log.debug("Notification créée pour user={} type={} channel={} refSecondary={}",
+                userId, type, channel, refSecondaryId);
     }
 
     /**
@@ -76,7 +82,7 @@ public class NotificationService {
     }
 
     private Notification buildNotification(User user, String type, String title, String message,
-                                           UUID refId, Notification.Channel channel) {
+                                           UUID refId, UUID refSecondaryId, Notification.Channel channel) {
         Notification notification = new Notification();
         notification.setUser(user);
         notification.setType(type);
@@ -84,23 +90,41 @@ public class NotificationService {
         notification.setMessage(message);
         notification.setChannel(channel);
         notification.setRefId(refId);
+        notification.setRefSecondaryId(refSecondaryId);
         return notification;
     }
 
     @Transactional
     public void sendBulkToRole(String roleName, String type, String title, String message) {
+        sendBulkToRole(roleName, type, title, message, null);
+    }
+
+    @Transactional
+    public void sendBulkToRole(String roleName, String type, String title, String message, UUID refId) {
         List<User> users = userRepository.findAllByDeletedAtIsNull(Pageable.unpaged()).getContent()
                 .stream()
                 .filter(u -> u.getRoles().stream().anyMatch(r -> r.getName().equals(roleName)))
                 .toList();
 
-        log.info("Envoi notification bulk role={} : {} destinataires", roleName, users.size());
+        log.info("Envoi notification bulk role={} refId={} : {} destinataires", roleName, refId, users.size());
 
         for (User user : users) {
-            Notification notification = buildNotification(user, type, title, message, null,
+            Notification notification = buildNotification(user, type, title, message, refId, null,
                     Notification.Channel.PLATFORM);
             notificationRepository.save(notification);
         }
+    }
+
+    /**
+     * Notifie l'agent assigné s'il existe, sinon tous les agents du rôle.
+     */
+    @Transactional
+    public void notifyAgentOrAll(UUID assignedAgentId, String type, String title, String message, UUID refId) {
+        if (assignedAgentId != null) {
+            createAndSend(assignedAgentId, type, title, message, "PLATFORM", refId);
+            return;
+        }
+        sendBulkToRole("ROLE_AGENT", type, title, message, refId);
     }
 
     @Transactional(readOnly = true)
@@ -153,6 +177,7 @@ public class NotificationService {
                 n.getIsRead(),
                 n.getChannel().name(),
                 n.getRefId(),
+                n.getRefSecondaryId(),
                 n.getCreatedAt()
         );
     }

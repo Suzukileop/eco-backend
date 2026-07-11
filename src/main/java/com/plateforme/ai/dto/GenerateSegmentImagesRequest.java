@@ -14,7 +14,7 @@ public record GenerateSegmentImagesRequest(
         String aspectRatio,
         @NotNull
         @Min(1)
-        @Max(4)
+        @Max(5)
         Integer imageCount
 ) {
 }

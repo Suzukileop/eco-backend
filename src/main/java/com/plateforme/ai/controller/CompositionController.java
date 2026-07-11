@@ -2,6 +2,7 @@ package com.plateforme.ai.controller;
 
 import com.plateforme.ai.dto.CompositionResponse;
 import com.plateforme.ai.dto.CreateCompositionRequest;
+import com.plateforme.ai.dto.ExportCompositionRequest;
 import com.plateforme.ai.dto.ExportStatusResponse;
 import com.plateforme.ai.dto.SaveCompositionRequest;
 import com.plateforme.ai.dto.UploadAssetResponse;
@@ -96,8 +97,10 @@ public class CompositionController {
             @ApiResponse(responseCode = "404", description = "Composition introuvable")
     })
     @PostMapping("/{id}/export")
-    public ResponseEntity<ExportStatusResponse> exportComposition(@PathVariable UUID id) {
-        ExportStatusResponse response = compositionService.startExport(id, currentUserId());
+    public ResponseEntity<ExportStatusResponse> exportComposition(
+            @PathVariable UUID id,
+            @RequestBody(required = false) ExportCompositionRequest request) {
+        ExportStatusResponse response = compositionService.startExport(id, currentUserId(), request);
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(response);
     }
 

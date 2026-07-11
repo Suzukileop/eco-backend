@@ -173,6 +173,10 @@ public class AuthService {
         return new AuthResponse(accessToken, refreshToken, jwtExpirationMs / 1000, userDto);
     }
 
+    public AuthResponse buildAuthResponsePublic(String accessToken, String refreshToken, User user) {
+        return buildAuthResponse(accessToken, refreshToken, user);
+    }
+
     public UserDto toUserDto(User user) {
         Set<String> roleNames = user.getRoles().stream()
                 .map(Role::getName)

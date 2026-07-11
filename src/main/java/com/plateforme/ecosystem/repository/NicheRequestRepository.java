@@ -23,5 +23,7 @@ public interface NicheRequestRepository extends JpaRepository<NicheRequest, UUID
 
     Page<NicheRequest> findByStatusAndBotConfirmedIsTrueOrderByCreatedAtAsc(NicheStatus status, Pageable pageable);
 
-    Optional<NicheRequest> findByStripeSubscriptionId(String stripeSubscriptionId);
+    Page<NicheRequest> findByStatusOrderByActivatedAtDesc(NicheStatus status, Pageable pageable);
+
+    Optional<NicheRequest> findByVpiReference(String vpiReference);
 }

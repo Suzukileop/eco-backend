@@ -22,24 +22,32 @@ public interface CreatorProfileRepository extends JpaRepository<CreatorProfile, 
             """)
     Optional<CreatorProfile> findByUserIdAndUserDeletedAtIsNull(@Param("userId") UUID userId);
 
-    Page<CreatorProfile> findByNicheContainingIgnoreCaseAndUser_DeletedAtIsNull(String niche, Pageable pageable);
+    Page<CreatorProfile> findBySpecialiteContainingIgnoreCaseAndUser_DeletedAtIsNull(String specialite, Pageable pageable);
 
     @Query("""
             SELECT cp FROM CreatorProfile cp JOIN cp.user u
             WHERE u.deletedAt IS NULL
             AND (LOWER(COALESCE(cp.bio, '')) LIKE LOWER(CONCAT('%', :q, '%'))
-                 OR LOWER(COALESCE(cp.niche, '')) LIKE LOWER(CONCAT('%', :q, '%')))
+                 OR LOWER(COALESCE(cp.specialite, '')) LIKE LOWER(CONCAT('%', :q, '%'))
+                 OR LOWER(COALESCE(u.fullName, '')) LIKE LOWER(CONCAT('%', :q, '%')))
+            AND (:available IS NULL OR COALESCE(cp.isAvailable, true) = :available)
             """)
-    Page<CreatorProfile> searchByBioOrNiche(@Param("q") String q, Pageable pageable);
+    Page<CreatorProfile> searchByBioOrSpecialite(
+            @Param("q") String q,
+            @Param("available") Boolean available,
+            Pageable pageable);
 
     @Query("""
             SELECT cp FROM CreatorProfile cp JOIN cp.user u
             WHERE u.deletedAt IS NULL
-            AND (:niche IS NULL OR :niche = '' OR LOWER(cp.niche) LIKE LOWER(CONCAT('%', :niche, '%')))
+            AND (:specialite IS NULL OR :specialite = '' OR LOWER(cp.specialite) LIKE LOWER(CONCAT('%', :specialite, '%')))
             AND (:verified IS NULL OR cp.isVerified = :verified)
+            AND (:available IS NULL OR COALESCE(cp.isAvailable, true) = :available)
+            ORDER BY u.fullName ASC
             """)
     Page<CreatorProfile> findForMarketplace(
-            @Param("niche") String niche,
+            @Param("specialite") String specialite,
             @Param("verified") Boolean verified,
+            @Param("available") Boolean available,
             Pageable pageable);
 }

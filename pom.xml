@@ -122,12 +122,6 @@
             <version>${aws.sdk.version}</version>
         </dependency>
 
-        <!-- Stripe -->
-        <dependency>
-            <groupId>com.stripe</groupId>
-            <artifactId>stripe-java</artifactId>
-            <version>28.1.0</version>
-        </dependency>
 
         <!-- Bucket4j Rate Limiting -->
         <dependency>

@@ -24,16 +24,20 @@ public class VideoSegmentVideoAsyncProcessor {
 
     @Async("aiExecutor")
     @Transactional
-    public void processVideoGenerationAsync(UUID segmentId, UUID userId, int durationSeconds) {
+    public void processVideoGenerationAsync(UUID segmentId, UUID userId, int durationSeconds, String videoPrompt, String aspectRatio) {
         VideoSegment segment = videoSegmentRepository.findById(segmentId).orElse(null);
         if (segment == null) {
             log.warn("Génération vidéo : segment {} introuvable", segmentId);
             return;
         }
 
+        String effectivePrompt = (videoPrompt != null && !videoPrompt.isBlank())
+                ? videoPrompt
+                : segment.getImagePrompt();
+
         try {
             String videoUrl = miniMaxVideoService.generateVideo(
-                    segmentId, segment.getImagePrompt(), durationSeconds);
+                    segmentId, effectivePrompt, durationSeconds, aspectRatio);
             segment.setGeneratedVideoUrl(videoUrl);
             segment.setVideoGenerating(false);
             segment.setVideoGenerationError(null);

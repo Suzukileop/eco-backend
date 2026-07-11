@@ -11,5 +11,6 @@ public record NotificationDto(
         Boolean isRead,
         String channel,
         UUID refId,
+        UUID refSecondaryId,
         LocalDateTime createdAt
 ) {}

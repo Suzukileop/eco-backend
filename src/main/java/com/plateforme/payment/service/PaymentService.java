@@ -4,21 +4,13 @@ import com.plateforme.ecosystem.entity.NicheRequest;
 import com.plateforme.ecosystem.entity.NicheStatus;
 import com.plateforme.ecosystem.entity.PaymentStatus;
 import com.plateforme.ecosystem.repository.NicheRequestRepository;
-import com.plateforme.scheduler.dto.PublicationSlotDto;
+import com.plateforme.payment.client.VanillaPayClient;
+import com.plateforme.payment.client.VanillaPayClient.VpiPaymentDetails;
+import com.plateforme.payment.client.VanillaPayClient.VpiPaymentInitRequest;
 import com.plateforme.scheduler.entity.ScheduledConfig;
 import com.plateforme.scheduler.repository.ScheduledConfigRepository;
 import com.plateforme.shared.exception.BusinessException;
 import com.plateforme.shared.service.NotificationService;
-import com.stripe.Stripe;
-import com.stripe.exception.SignatureVerificationException;
-import com.stripe.model.Event;
-import com.stripe.model.Invoice;
-import com.stripe.model.StripeObject;
-import com.stripe.model.Subscription;
-import com.stripe.model.checkout.Session;
-import com.stripe.net.Webhook;
-import com.stripe.param.checkout.SessionCreateParams;
-import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -27,7 +19,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
-import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.UUID;
 
 @Service
@@ -35,160 +28,104 @@ import java.util.UUID;
 @Slf4j
 public class PaymentService {
 
-    @Value("${stripe.secret-key:}")
-    private String stripeSecretKey;
-
-    @Value("${stripe.webhook-secret:}")
-    private String stripeWebhookSecret;
-
-    /**
-     * Si true et aucune clé Stripe, {@link #createCheckoutSession} n’appelle pas Stripe : enregistre un paiement
-     * factice et active l’écosystème (développement / démo uniquement — jamais en prod avec de vraies données sensibles).
-     */
-    @Value("${app.payment.simulate-without-stripe:false}")
-    private boolean simulateWithoutStripe;
+    @Value("${app.payment.simulate-without-vpi:${app.payment.simulate-without-stripe:false}}")
+    private boolean simulateWithoutVpi;
 
     @Value("${app.frontend-url:http://localhost:3000}")
     private String frontendUrl;
 
+    @Value("${app.backend-public-url:http://localhost:8080}")
+    private String backendPublicUrl;
+
+    @Value("${vpi.payment-method:mobile_money}")
+    private String paymentMethod;
+
+    @Value("${vpi.currency:MGA}")
+    private String currency;
+
+    @Value("${vpi.eur-to-mga-rate:4920}")
+    private long eurToMgaRate;
+
+    private final VanillaPayClient vanillaPayClient;
     private final NicheRequestRepository nicheRequestRepository;
     private final ScheduledConfigRepository scheduledConfigRepository;
     private final NotificationService notificationService;
 
-    @PostConstruct
-    void initStripe() {
-        if (stripeSecretKey != null && !stripeSecretKey.isBlank()) {
-            Stripe.apiKey = stripeSecretKey;
-        }
-    }
-
     @Transactional
     public String createCheckoutSession(UUID requestId, UUID clientId) {
-        boolean useSimulation = simulateWithoutStripe
-                && (stripeSecretKey == null || stripeSecretKey.isBlank());
+        boolean useSimulation = simulateWithoutVpi && !vanillaPayClient.isConfigured();
         if (!useSimulation) {
-            ensureStripeConfigured();
+            ensureVpiConfigured();
         }
 
-        NicheRequest nr = nicheRequestRepository.findByIdAndClient_Id(requestId, clientId)
-                .orElseThrow(() -> new BusinessException("NICHE_REQUEST_NOT_FOUND",
-                        "Demande introuvable"));
-
-        if (nr.getStatus() != NicheStatus.VALIDATED) {
-            throw new BusinessException("NICHE_NOT_VALIDATED",
-                    "La demande doit être validée avant paiement");
-        }
-
-        if (nr.getMonthlyAmountCents() == null || nr.getMonthlyAmountCents() <= 0) {
-            throw new BusinessException("INVALID_AMOUNT", "Montant mensuel invalide");
-        }
+        NicheRequest nr = loadValidatedRequest(requestId, clientId);
 
         if (useSimulation) {
             return completeCheckoutInSimulation(requestId, nr);
         }
 
-        String successUrl = frontendUrl + "/dashboard/requests/" + requestId + "?payment=success";
-        String cancelUrl = frontendUrl + "/dashboard/requests/" + requestId + "?payment=cancelled";
+        String successUrl = ecosystemPaymentUrl(requestId, "success");
+        String cancelUrl = ecosystemPaymentUrl(requestId, "cancelled");
+        String callbackUrl = backendPublicUrl + "/api/payments/webhook/vpi";
+        long amount = resolveVpiAmount(nr);
 
-        SessionCreateParams params = SessionCreateParams.builder()
-                .setMode(SessionCreateParams.Mode.SUBSCRIPTION)
-                .setSuccessUrl(successUrl)
-                .setCancelUrl(cancelUrl)
-                .addLineItem(SessionCreateParams.LineItem.builder()
-                        .setQuantity(1L)
-                        .setPriceData(SessionCreateParams.LineItem.PriceData.builder()
-                                .setCurrency("eur")
-                                .setUnitAmount(nr.getMonthlyAmountCents().longValue())
-                                .setRecurring(SessionCreateParams.LineItem.PriceData.Recurring.builder()
-                                        .setInterval(SessionCreateParams.LineItem.PriceData.Recurring.Interval.MONTH)
-                                        .build())
-                                .setProductData(SessionCreateParams.LineItem.PriceData.ProductData.builder()
-                                        .setName("Écosystème : " + nr.getNicheTheme())
-                                        .build())
-                                .build())
-                        .build())
-                .putMetadata("nicheRequestId", requestId.toString())
-                .putMetadata("clientId", clientId.toString())
-                .build();
+        VpiPaymentInitRequest initRequest = new VpiPaymentInitRequest(
+                amount,
+                requestId.toString(),
+                "Ecosystem-" + (nr.getUniqueCode() != null ? nr.getUniqueCode() : requestId),
+                currency,
+                paymentMethod,
+                callbackUrl,
+                successUrl
+        );
 
-        try {
-            Session session = Session.create(params);
-            nr.setStripeSessionId(session.getId());
-            nr.setPaymentStatus(PaymentStatus.PENDING_PAYMENT);
-            nicheRequestRepository.save(nr);
-            log.info("Session Stripe créée pour nicheRequest={} session={}", requestId, session.getId());
-            return session.getUrl();
-        } catch (Exception e) {
-            log.error("Stripe checkout : {}", e.getMessage());
-            throw new BusinessException("STRIPE_CHECKOUT_FAILED", "Impossible de créer la session de paiement");
-        }
-    }
-
-    /**
-     * Reproduit l’effet métier de {@code checkout.session.completed} sans appel Stripe.
-     */
-    private String completeCheckoutInSimulation(UUID requestId, NicheRequest nr) {
-        String successUrl = frontendUrl + "/dashboard/requests/" + requestId + "?payment=success&simulated=true";
-        nr.setStripeSessionId("sim_chk_" + requestId);
-        nr.setPaymentStatus(PaymentStatus.PAID);
-        nr.setPaidAt(LocalDateTime.now());
-        nr.setStripeSubscriptionId("sim_sub_" + requestId);
+        var result = vanillaPayClient.initiatePayment(initRequest);
+        nr.setVpiPaymentId(result.id());
+        nr.setVpiReference(requestId.toString());
+        nr.setPaymentStatus(PaymentStatus.PENDING_PAYMENT);
         nicheRequestRepository.save(nr);
-        log.warn(
-                "Paiement SIMULÉ (app.payment.simulate-without-stripe=true, clé Stripe absente) — nicheRequest={} — ne pas utiliser en production",
-                requestId);
-        activateEcosystem(requestId);
-        return successUrl;
+        log.info("Paiement VPI initié nicheRequest={} vpiId={}", requestId, result.id());
+        return result.url();
     }
 
     @Transactional
-    public void handleStripeWebhook(String payload, String sigHeader) {
-        ensureStripeConfigured();
-        if (stripeWebhookSecret == null || stripeWebhookSecret.isBlank()) {
-            throw new BusinessException("WEBHOOK_NOT_CONFIGURED", "Webhook Stripe non configuré");
+    public void confirmEcosystemPayment(UUID requestId, UUID clientId) {
+        NicheRequest nr = nicheRequestRepository.findByIdAndClient_Id(requestId, clientId)
+                .orElseThrow(() -> new BusinessException("NICHE_REQUEST_NOT_FOUND", "Demande introuvable"));
+
+        if (nr.getPaymentStatus() == PaymentStatus.PAID || nr.getStatus() == NicheStatus.ACTIVE) {
+            return;
         }
-        Event event;
-        try {
-            event = Webhook.constructEvent(payload, sigHeader, stripeWebhookSecret);
-        } catch (SignatureVerificationException e) {
-            log.warn("Signature Stripe invalide");
-            throw new BusinessException("STRIPE_SIGNATURE_INVALID", "Signature webhook invalide");
+        if (nr.getVpiPaymentId() == null || nr.getVpiPaymentId().isBlank()) {
+            throw new BusinessException("PAYMENT_NOT_STARTED", "Aucun paiement en cours");
         }
 
-        log.info("Webhook Stripe type={}", event.getType());
-
-        switch (event.getType()) {
-            case "checkout.session.completed" -> handleCheckoutCompleted(event);
-            case "invoice.payment_failed" -> handleInvoicePaymentFailed(event);
-            case "customer.subscription.deleted" -> handleSubscriptionDeleted(event);
-            default -> log.debug("Webhook Stripe ignoré : {}", event.getType());
-        }
+        VpiPaymentDetails details = vanillaPayClient.getPaymentStatus(nr.getVpiPaymentId(), paymentMethod);
+        applyPaymentDetails(nr, details);
     }
 
-    private void handleCheckoutCompleted(Event event) {
-        Session session = unwrapStripeObject(event, Session.class);
-        if (session == null) {
+    @Transactional
+    public void handleVpiWebhook(String vpiSignature, Map<String, String> body) {
+        ensureVpiConfigured();
+
+        Map<String, String> payload = new LinkedHashMap<>(body);
+        if (!vanillaPayClient.validateWebhookSignature(vpiSignature, payload)) {
+            log.warn("Signature webhook VPI invalide");
+            throw new BusinessException("VPI_SIGNATURE_INVALID", "Signature webhook invalide");
+        }
+
+        VpiPaymentDetails details = vanillaPayClient.mapWebhookPayload(payload);
+        UUID requestId = parseRequestId(details.reference());
+        if (requestId == null) {
+            log.warn("Webhook VPI sans référence niche valide : {}", details.reference());
             return;
         }
-        String nicheIdStr = session.getMetadata() != null ? session.getMetadata().get("nicheRequestId") : null;
-        if (nicheIdStr == null) {
-            log.warn("checkout.session.completed sans nicheRequestId");
-            return;
-        }
-        UUID nicheId = UUID.fromString(nicheIdStr);
-        NicheRequest nr = nicheRequestRepository.findById(nicheId)
+
+        NicheRequest nr = nicheRequestRepository.findById(requestId)
                 .orElseThrow(() -> new BusinessException("NICHE_REQUEST_NOT_FOUND",
-                        "Demande introuvable : " + nicheId));
+                        "Demande introuvable : " + requestId));
 
-        nr.setPaymentStatus(PaymentStatus.PAID);
-        nr.setPaidAt(LocalDateTime.now());
-        String subId = session.getSubscription();
-        if (subId != null) {
-            nr.setStripeSubscriptionId(subId);
-        }
-        nicheRequestRepository.save(nr);
-
-        activateEcosystem(nr.getId());
+        applyPaymentDetails(nr, details);
     }
 
     @Transactional
@@ -205,7 +142,7 @@ public class PaymentService {
             ScheduledConfig cfg = new ScheduledConfig();
             cfg.setNicheRequest(nr);
             cfg.setClient(nr.getClient());
-            cfg.setPublicationSlots(defaultPublicationSlots(nr));
+            cfg.setPublicationSlots(new ArrayList<>());
             cfg.setPlatforms(nr.getPlatforms() != null ? new ArrayList<>(nr.getPlatforms()) : new ArrayList<>());
             scheduledConfigRepository.save(cfg);
         }
@@ -213,76 +150,104 @@ public class PaymentService {
         notificationService.createAndSend(
                 nr.getClient().getId(),
                 "ECOSYSTEM_ACTIVE",
-                "Écosystème activé",
-                "Votre écosystème est activé ! Configurez votre planning.",
+                "Ecosystem activated",
+                "Your ecosystem \"" + nr.getNicheTheme() + "\" is active! Set up your publishing schedule.",
                 "BOTH",
+                nr.getId()
+        );
+
+        UUID assignedAgentId = nr.getAgent() != null ? nr.getAgent().getId() : null;
+        notificationService.notifyAgentOrAll(
+                assignedAgentId,
+                "NICHE_ACTIVATED",
+                "Niche activated by client",
+                "The client activated the ecosystem \"" + nr.getNicheTheme() + "\". You can deliver content.",
                 nr.getId()
         );
 
         log.info("Écosystème activé pour nicheRequest={}", requestId);
     }
 
-    private static List<PublicationSlotDto> defaultPublicationSlots(NicheRequest nr) {
-        int n = nr.getNbPostsPerWeek() != null ? Math.max(1, Math.min(14, nr.getNbPostsPerWeek())) : 3;
-        List<PublicationSlotDto> slots = new ArrayList<>(n);
-        for (int i = 0; i < n; i++) {
-            slots.add(new PublicationSlotDto(i % 7, "09:00"));
+    private void applyPaymentDetails(NicheRequest nr, VpiPaymentDetails details) {
+        if (details.vpiReference() != null && !details.vpiReference().isBlank()) {
+            nr.setVpiReference(details.vpiReference());
         }
-        return slots;
-    }
-
-    private void handleInvoicePaymentFailed(Event event) {
-        Invoice invoice = unwrapStripeObject(event, Invoice.class);
-        if (invoice == null || invoice.getSubscription() == null) {
+        if (details.isSuccessful()) {
+            if (nr.getPaymentStatus() != PaymentStatus.PAID) {
+                nr.setPaymentStatus(PaymentStatus.PAID);
+                nr.setPaidAt(LocalDateTime.now());
+                nicheRequestRepository.save(nr);
+                activateEcosystem(nr.getId());
+            }
             return;
         }
-        nicheRequestRepository.findByStripeSubscriptionId(invoice.getSubscription())
-                .ifPresentOrElse(nr -> {
-                    nr.setPaymentStatus(PaymentStatus.FAILED);
-                    nicheRequestRepository.save(nr);
-                    notificationService.createAndSend(
-                            nr.getClient().getId(),
-                            "PAYMENT_FAILED",
-                            "Échec de paiement",
-                            "Le paiement de votre abonnement écosystème a échoué. Merci de mettre à jour votre moyen de paiement.",
-                            "BOTH",
-                            nr.getId()
-                    );
-                    log.warn("Paiement échoué pour niche {}", nr.getId());
-                }, () -> log.warn("Invoice sans niche pour subscription {}", invoice.getSubscription()));
-    }
-
-    private void handleSubscriptionDeleted(Event event) {
-        Subscription sub = unwrapStripeObject(event, Subscription.class);
-        if (sub == null) {
-            return;
-        }
-        nicheRequestRepository.findByStripeSubscriptionId(sub.getId())
-                .ifPresentOrElse(nr -> {
-                    nr.setStatus(NicheStatus.CANCELLED);
-                    nicheRequestRepository.save(nr);
-                    scheduledConfigRepository.findByNicheRequest_Id(nr.getId()).ifPresent(cfg -> {
-                        cfg.setIsActive(false);
-                        scheduledConfigRepository.save(cfg);
-                    });
-                    log.info("Abonnement Stripe résilié — niche {} annulée", nr.getId());
-                }, () -> log.warn("Subscription deleted sans niche {}", sub.getId()));
-    }
-
-    private void ensureStripeConfigured() {
-        if (stripeSecretKey == null || stripeSecretKey.isBlank()) {
-            throw new BusinessException("STRIPE_NOT_CONFIGURED", "Stripe non configuré");
+        if (details.isFailed()) {
+            nr.setPaymentStatus(PaymentStatus.FAILED);
+            nicheRequestRepository.save(nr);
+            notificationService.createAndSend(
+                    nr.getClient().getId(),
+                    "PAYMENT_FAILED",
+                    "Payment failed",
+                    "Your ecosystem subscription payment failed. Please try again.",
+                    "BOTH",
+                    nr.getId()
+            );
+            log.warn("Paiement VPI échoué pour niche {}", nr.getId());
         }
     }
 
-    private <T extends StripeObject> T unwrapStripeObject(Event event, Class<T> type) {
+    private String completeCheckoutInSimulation(UUID requestId, NicheRequest nr) {
+        String successUrl = ecosystemPaymentUrl(requestId, "success") + "&simulated=true";
+        nr.setVpiPaymentId("sim_vpi_" + requestId);
+        nr.setPaymentStatus(PaymentStatus.PAID);
+        nr.setPaidAt(LocalDateTime.now());
+        nr.setVpiReference("sim_ref_" + requestId);
+        nicheRequestRepository.save(nr);
+        log.warn(
+                "Paiement SIMULÉ (app.payment.simulate-without-vpi=true, VPI absent) — nicheRequest={} — ne pas utiliser en production",
+                requestId);
+        activateEcosystem(requestId);
+        return successUrl;
+    }
+
+    private NicheRequest loadValidatedRequest(UUID requestId, UUID clientId) {
+        NicheRequest nr = nicheRequestRepository.findByIdAndClient_Id(requestId, clientId)
+                .orElseThrow(() -> new BusinessException("NICHE_REQUEST_NOT_FOUND", "Demande introuvable"));
+
+        if (nr.getStatus() != NicheStatus.VALIDATED) {
+            throw new BusinessException("NICHE_NOT_VALIDATED", "La demande doit être validée avant paiement");
+        }
+        if (nr.getMonthlyAmountCents() == null || nr.getMonthlyAmountCents() <= 0) {
+            throw new BusinessException("INVALID_AMOUNT", "Montant mensuel invalide");
+        }
+        return nr;
+    }
+
+    private long resolveVpiAmount(NicheRequest nr) {
+        long eurWhole = Math.max(1, Math.round(nr.getMonthlyAmountCents() / 100.0));
+        if ("EUR".equalsIgnoreCase(currency)) {
+            return eurWhole;
+        }
+        return Math.max(100, Math.round(eurWhole * eurToMgaRate));
+    }
+
+    private String ecosystemPaymentUrl(UUID requestId, String outcome) {
+        return frontendUrl + "/dashboard/ecosystem/" + requestId + "?payment=" + outcome;
+    }
+
+    private void ensureVpiConfigured() {
+        if (!vanillaPayClient.isConfigured()) {
+            throw new BusinessException("VPI_NOT_CONFIGURED", "Vanilla Pay International non configuré");
+        }
+    }
+
+    private static UUID parseRequestId(String reference) {
+        if (reference == null || reference.isBlank()) {
+            return null;
+        }
         try {
-            return event.getDataObjectDeserializer().getObject()
-                    .filter(type::isInstance)
-                    .map(type::cast)
-                    .orElse(null);
-        } catch (Exception e) {
-            log.warn("Impossible de désérialiser objet Stripe {} : {}", type.getSimpleName(), e.getMessage());
+            return UUID.fromString(reference.trim());
+        } catch (IllegalArgumentException e) {
             return null;
         }
     }

@@ -37,6 +37,9 @@ import java.util.regex.Pattern;
 public class VideoAnalysisService {
 
     private static final int BASE_ANALYSIS_COST = 10;
+    private static final int DEFAULT_IMAGES_PER_SEGMENT = 3;
+    private static final int MIN_IMAGES_PER_SEGMENT = 1;
+    private static final int MAX_IMAGES_PER_SEGMENT = 5;
     private static final int REGENERATE_COST = 5;
     private static final int COST_PER_IMAGE = 3;
     private static final int VIDEO_BG_COST = 20;
@@ -54,10 +57,11 @@ public class VideoAnalysisService {
     private final StorageService storageService;
 
     @Transactional
-    public VideoAnalysisResponse startAnalysis(UUID userId, String videoR2Url) {
+    public VideoAnalysisResponse startAnalysis(UUID userId, String videoR2Url, Integer imagesPerSegment) {
         if (videoR2Url == null || videoR2Url.isBlank()) {
             throw new BusinessException("VIDEO_URL_REQUIRED", "URL vidéo requise");
         }
+        int resolvedImagesPerSegment = resolveImagesPerSegment(imagesPerSegment);
         if (creditService.getBalance(userId) < BASE_ANALYSIS_COST) {
             throw new com.plateforme.credits.exception.InsufficientCreditsException(
                     BASE_ANALYSIS_COST, creditService.getBalance(userId));
@@ -69,6 +73,7 @@ public class VideoAnalysisService {
         VideoAnalysis analysis = new VideoAnalysis();
         analysis.setUser(user);
         analysis.setVideoUrl(videoR2Url.trim());
+        analysis.setImagesPerSegment(resolvedImagesPerSegment);
         analysis.setStatus(AnalysisStatus.PENDING);
         analysis = videoAnalysisRepository.save(analysis);
 
@@ -80,7 +85,11 @@ public class VideoAnalysisService {
     }
 
     @Transactional
-    public VideoAnalysisResponse uploadAndStartAnalysis(UUID userId, MultipartFile file) {
+    public VideoAnalysisResponse uploadAndStartAnalysis(
+            UUID userId,
+            MultipartFile file,
+            Integer imagesPerSegment
+    ) {
         if (file == null || file.isEmpty()) {
             throw new BusinessException("FILE_REQUIRED", "Fichier MP4 requis");
         }
@@ -91,7 +100,7 @@ public class VideoAnalysisService {
         String key = "analyses/" + userId + "/" + UUID.randomUUID() + ".mp4";
         try {
             String r2Url = storageService.uploadFile(file, key);
-            return startAnalysis(userId, r2Url);
+            return startAnalysis(userId, r2Url, imagesPerSegment);
         } catch (com.plateforme.credits.exception.InsufficientCreditsException e) {
             throw e;
         } catch (BusinessException e) {
@@ -237,7 +246,9 @@ public class VideoAnalysisService {
 
         creditService.deduct(userId, REGENERATE_COST, "Régénération images segment", segmentId);
         try {
-            List<String> newUrls = nanaBananaImageService.generateImages(segmentId, segment.getImagePrompt());
+            int imageCount = resolveImagesPerSegment(segment.getAnalysis().getImagesPerSegment());
+            List<String> newUrls = nanaBananaImageService.generateImages(
+                    segmentId, segment.getImagePrompt(), imageCount);
             segment.setGeneratedImages(newUrls);
             videoSegmentRepository.save(segment);
             return toSegmentResponse(segment);
@@ -248,10 +259,8 @@ public class VideoAnalysisService {
     }
 
     @Transactional
-    public SegmentResponse generateVideoBackground(UUID userId, UUID segmentId, int durationSeconds) {
-        if (durationSeconds != 6 && durationSeconds != 10) {
-            throw new BusinessException("INVALID_VIDEO_DURATION", "Durée vidéo autorisée : 6 ou 10 secondes");
-        }
+    public SegmentResponse generateVideoBackground(UUID userId, UUID segmentId, int durationSeconds, String videoPrompt, String aspectRatio) {
+        int supportedDuration = durationSeconds <= 6 ? 6 : 10;
 
         VideoSegment segment = videoSegmentRepository.findByIdAndAnalysis_User_Id(segmentId, userId)
                 .orElseThrow(() -> new BusinessException("SEGMENT_NOT_FOUND", "Segment introuvable"));
@@ -260,8 +269,12 @@ public class VideoAnalysisService {
             throw new BusinessException("VIDEO_GENERATION_IN_PROGRESS", "Une génération vidéo est déjà en cours");
         }
 
-        if (segment.getImagePrompt() == null || segment.getImagePrompt().isBlank()) {
-            throw new BusinessException("IMAGE_PROMPT_MISSING", "Aucun prompt image pour ce segment");
+        String effectivePrompt = (videoPrompt != null && !videoPrompt.isBlank())
+                ? videoPrompt
+                : segment.getImagePrompt();
+
+        if (effectivePrompt == null || effectivePrompt.isBlank()) {
+            throw new BusinessException("IMAGE_PROMPT_MISSING", "Aucun prompt pour ce segment");
         }
 
         if (creditService.getBalance(userId) < VIDEO_BG_COST) {
@@ -272,12 +285,24 @@ public class VideoAnalysisService {
         creditService.deduct(userId, VIDEO_BG_COST, "Fond vidéo animé", segmentId);
         segment.setVideoGenerating(true);
         segment.setVideoGenerationError(null);
-        segment.setVideoDurationSeconds(durationSeconds);
+        segment.setVideoDurationSeconds(supportedDuration);
         videoSegmentRepository.save(segment);
 
-        eventPublisher.publishEvent(new VideoGenerationStartedEvent(segmentId, userId, durationSeconds));
+        eventPublisher.publishEvent(new VideoGenerationStartedEvent(segmentId, userId, supportedDuration, effectivePrompt, aspectRatio));
 
         return toSegmentResponse(segment);
+    }
+
+    private static int resolveImagesPerSegment(Integer imagesPerSegment) {
+        if (imagesPerSegment == null) {
+            return DEFAULT_IMAGES_PER_SEGMENT;
+        }
+        if (imagesPerSegment < MIN_IMAGES_PER_SEGMENT || imagesPerSegment > MAX_IMAGES_PER_SEGMENT) {
+            throw new BusinessException("INVALID_IMAGES_PER_SEGMENT",
+                    "Nombre d'images par séquence autorisé : " + MIN_IMAGES_PER_SEGMENT
+                            + " à " + MAX_IMAGES_PER_SEGMENT);
+        }
+        return imagesPerSegment;
     }
 
     public static int parseSeqNumber(String id) {

@@ -13,6 +13,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.security.access.AccessDeniedException;
 
 import java.util.Collections;
 import java.util.List;
@@ -56,7 +57,7 @@ class ContentPostServiceTest {
         List<String> tools = Collections.nCopies(11, "tool");
 
         ContentPostRequest req = new ContentPostRequest(
-                "t", "g", "https://m.com/x", null, null, null, tools, null, true);
+                "t", "g", "https://m.com/x", null, null, null, null, null, null, null, tools, null, true, true);
 
         assertThatThrownBy(() -> contentPostService.createPost(creatorId, req))
                 .isInstanceOf(BusinessException.class)
@@ -64,20 +65,6 @@ class ContentPostServiceTest {
                 .isEqualTo("TOOLS_USED_LIMIT");
 
         verify(contentPostRepository, never()).save(any());
-    }
-
-    @Test
-    @DisplayName("createPost : externalRef invalide → BusinessException")
-    void createPost_validatesExternalRefPattern() {
-        when(userRepository.findByIdAndDeletedAtIsNull(creatorId)).thenReturn(Optional.of(creator));
-
-        ContentPostRequest req = new ContentPostRequest(
-                "t", "g", "https://m.com/x", null, null, null, List.of(), "BAD", true);
-
-        assertThatThrownBy(() -> contentPostService.createPost(creatorId, req))
-                .isInstanceOf(BusinessException.class)
-                .extracting("code")
-                .isEqualTo("INVALID_EXTERNAL_REF");
     }
 
     @Test
@@ -94,6 +81,53 @@ class ContentPostServiceTest {
 
         assertThat(post.getDeletedAt()).isNotNull();
         verify(contentPostRepository).save(post);
+    }
+
+    @Test
+    @DisplayName("incrementView : incrémente les vues")
+    void incrementView_incrementsCounter() {
+        UUID postId = UUID.randomUUID();
+        ContentPost post = new ContentPost();
+        post.setId(postId);
+        post.setCreator(creator);
+        post.setIsPublic(true);
+        post.setViews(3);
+
+        when(contentPostRepository.findByIdAndIsPublicTrue(postId)).thenReturn(Optional.of(post));
+
+        contentPostService.incrementView(postId);
+
+        assertThat(post.getViews()).isEqualTo(4);
+        verify(contentPostRepository).save(post);
+    }
+
+    @Test
+    @DisplayName("getPublicPostById : contenu non public → BusinessException")
+    void getPublicPostById_notFound() {
+        UUID postId = UUID.randomUUID();
+        when(contentPostRepository.findByIdAndIsPublicTrue(postId)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> contentPostService.getPublicPostById(postId))
+                .isInstanceOf(BusinessException.class)
+                .extracting("code")
+                .isEqualTo("CONTENT_POST_NOT_FOUND");
+    }
+
+    @Test
+    @DisplayName("getMyPostById : mauvais propriétaire → AccessDeniedException")
+    void getMyPostById_wrongOwner() {
+        UUID postId = UUID.randomUUID();
+        User other = new User();
+        other.setId(UUID.randomUUID());
+
+        ContentPost post = new ContentPost();
+        post.setId(postId);
+        post.setCreator(other);
+
+        when(contentPostRepository.findById(postId)).thenReturn(Optional.of(post));
+
+        assertThatThrownBy(() -> contentPostService.getMyPostById(creatorId, postId))
+                .isInstanceOf(AccessDeniedException.class);
     }
 
     @Test

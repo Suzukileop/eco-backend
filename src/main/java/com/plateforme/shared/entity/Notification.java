@@ -51,6 +51,10 @@ public class Notification {
     @Column(name = "ref_id")
     private UUID refId;
 
+    /** Entité liée secondaire (ex. scheduled_post.id pour CONTENT_DELIVERED). */
+    @Column(name = "ref_secondary_id")
+    private UUID refSecondaryId;
+
     @Column(name = "created_at", updatable = false)
     private LocalDateTime createdAt;
 

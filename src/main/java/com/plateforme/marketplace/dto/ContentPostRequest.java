@@ -1,12 +1,13 @@
 package com.plateforme.marketplace.dto;
 
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 import java.util.List;
+import java.util.UUID;
 
 public record ContentPostRequest(
-        @NotBlank
         @Size(max = 300)
         String title,
 
@@ -17,8 +18,20 @@ public record ContentPostRequest(
         @Size(max = 500)
         String mediaUrl,
 
-        @Size(max = 500)
-        String thumbnailUrl,
+        @Size(max = 20)
+        String mediaType,
+
+        @Pattern(regexp = "^#[0-9A-Fa-f]{6}$", message = "Invalid hex color")
+        @Size(max = 20)
+        String textColor,
+
+        @Size(max = 100)
+        String moodLabel,
+
+        @Size(max = 20)
+        String moodEmoji,
+
+        List<UUID> taggedUserIds,
 
         @Size(max = 2000)
         String description,
@@ -28,14 +41,18 @@ public record ContentPostRequest(
 
         List<String> toolsUsed,
 
-        @Size(max = 50)
-        String externalRef,
+        List<String> tags,
 
-        Boolean isPublic
+        Boolean isPublic,
+
+        Boolean commentsEnabled
 ) {
     public ContentPostRequest {
         if (isPublic == null) {
             isPublic = Boolean.TRUE;
+        }
+        if (commentsEnabled == null) {
+            commentsEnabled = Boolean.TRUE;
         }
     }
 }

@@ -75,6 +75,7 @@ class VideoAnalysisServiceTest {
         analysis.setUser(user);
         analysis.setVideoUrl("http://localhost:8080/api/storage/analyses/u/v.mp4");
         analysis.setStatus(AnalysisStatus.PENDING);
+        analysis.setImagesPerSegment(3);
 
         grokInput = GrokVideoInput.fromFrames(List.of("data:image/jpeg;base64,AAAA"));
         when(videoMediaResolver.prepareForGrok(anyString())).thenReturn(grokInput);
@@ -100,13 +101,14 @@ class VideoAnalysisServiceTest {
             }
             return seg;
         });
-        when(nanaBananaImageService.generateImages(any(), anyString()))
+        when(nanaBananaImageService.generateImages(any(), anyString(), eq(3)))
                 .thenReturn(List.of("https://r2/img1.png", "https://r2/img2.png", "https://r2/img3.png"));
 
         processor.processAnalysisAsync(analysisId);
 
         verify(videoMediaResolver).prepareForGrok(analysis.getVideoUrl());
         verify(grokVideoAnalysisService).analyzeVideo(analysisId, grokInput);
+        verify(nanaBananaImageService, times(2)).generateImages(any(), anyString(), eq(3));
         verify(progressService).markDone(eq(analysisId), anyString(), anyString(), eq(2), anyLong(), eq(28));
         verify(progressService, never()).markFailed(any(), any(), anyString());
     }
@@ -121,6 +123,6 @@ class VideoAnalysisServiceTest {
         processor.processAnalysisAsync(analysisId);
 
         verify(progressService).markFailed(analysisId, userId, "Grok down");
-        verify(nanaBananaImageService, never()).generateImages(any(), anyString());
+        verify(nanaBananaImageService, never()).generateImages(any(), anyString(), anyInt());
     }
 }

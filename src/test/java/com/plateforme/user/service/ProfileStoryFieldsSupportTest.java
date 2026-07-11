@@ -1,0 +1,158 @@
+package com.plateforme.user.service;
+
+import com.plateforme.shared.exception.BusinessException;
+import com.plateforme.user.dto.ProfileMediaBlock;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+class ProfileStoryFieldsSupportTest {
+
+  private static final UUID USER_ID = UUID.fromString("11111111-1111-1111-1111-111111111111");
+
+  @Test
+  @DisplayName("normalizeBlocks assigns ids and sorts by sortOrder")
+  void normalizeBlocks_sortsAndAssignsIds() {
+    UUID id = UUID.randomUUID();
+    List<ProfileMediaBlock> result = ProfileStoryFieldsSupport.normalizeBlocks(
+        List.of(
+            new ProfileMediaBlock(id, 1, "Second", null, null),
+            new ProfileMediaBlock(null, 0, "First", null, null)
+        ),
+        USER_ID
+    );
+
+    assertEquals(2, result.size());
+    assertEquals("First", result.get(0).text());
+    assertEquals("Second", result.get(1).text());
+    assertEquals(id, result.get(1).id());
+  }
+
+  @Test
+  @DisplayName("normalizeBlocks rejects mismatched media fields")
+  void normalizeBlocks_rejectsPartialMedia() {
+    assertThrows(BusinessException.class, () -> ProfileStoryFieldsSupport.normalizeBlocks(
+        List.of(new ProfileMediaBlock(UUID.randomUUID(), 0, "Text", "https://example.com/x", null)),
+        USER_ID
+    ));
+  }
+
+  @Test
+  @DisplayName("normalizeStrengths trims and deduplicates")
+  void normalizeStrengths_dedupes() {
+    List<String> result = ProfileStoryFieldsSupport.normalizeStrengths(
+        List.of(" Premiere ", "Premiere", "React")
+    );
+    assertEquals(List.of("Premiere", "React"), result);
+  }
+
+  @Test
+  @DisplayName("normalizeSubtitles trims and filters empty values")
+  void normalizeSubtitles_trims() {
+    List<String> result = ProfileStoryFieldsSupport.normalizeSubtitles(
+        List.of(" First ", "", "Second")
+    );
+    assertEquals(List.of("First", "Second"), result);
+  }
+
+  @Test
+  @DisplayName("normalizeBlocks preserves subtitles")
+  void normalizeBlocks_preservesSubtitles() {
+    List<ProfileMediaBlock> result = ProfileStoryFieldsSupport.normalizeBlocks(
+        List.of(new ProfileMediaBlock(UUID.randomUUID(), 0, "Title", null, null, List.of("Line one", "Line two"))),
+        USER_ID
+    );
+    assertEquals(List.of("Line one", "Line two"), result.get(0).subtitles());
+  }
+
+  @Test
+  @DisplayName("normalizePeriod trims, blank to null, and enforces max length")
+  void normalizePeriod_trimsAndValidates() {
+    assertEquals("2020-2023", ProfileStoryFieldsSupport.normalizePeriod(" 2020-2023 "));
+    assertNull(ProfileStoryFieldsSupport.normalizePeriod("   "));
+    assertNull(ProfileStoryFieldsSupport.normalizePeriod(null));
+  }
+
+  @Test
+  @DisplayName("normalizePeriod rejects values over 80 characters")
+  void normalizePeriod_rejectsTooLong() {
+    assertThrows(BusinessException.class,
+        () -> ProfileStoryFieldsSupport.normalizePeriod("x".repeat(81)));
+  }
+
+  @Test
+  @DisplayName("normalizeBlocks preserves normalized period")
+  void normalizeBlocks_preservesPeriod() {
+    List<ProfileMediaBlock> result = ProfileStoryFieldsSupport.normalizeBlocks(
+        List.of(new ProfileMediaBlock(UUID.randomUUID(), 0, "Title", null, null, " 2020-2023 ", List.of())),
+        USER_ID
+    );
+    assertEquals("2020-2023", result.get(0).period());
+  }
+
+  @Test
+  @DisplayName("normalizeBlocks clears blank period")
+  void normalizeBlocks_clearsBlankPeriod() {
+    List<ProfileMediaBlock> result = ProfileStoryFieldsSupport.normalizeBlocks(
+        List.of(new ProfileMediaBlock(UUID.randomUUID(), 0, "Title", null, null, "   ", List.of())),
+        USER_ID
+    );
+    assertNull(result.get(0).period());
+  }
+
+  @Test
+  @DisplayName("normalizeBlocks preserves experience enrichment fields")
+  void normalizeBlocks_preservesExperienceEnrichment() {
+    UUID linkId = UUID.randomUUID();
+    List<ProfileMediaBlock> result = ProfileStoryFieldsSupport.normalizeBlocks(
+        List.of(new ProfileMediaBlock(
+            UUID.randomUUID(),
+            0,
+            "Editor",
+            "Studio",
+            "Description",
+            null,
+            null,
+            "2021 — present",
+            List.of("Editing"),
+            "ongoing",
+            List.of(" Cut reels ", "Color grade"),
+            List.of(" Adobe Premiere Pro ", "After Effects"),
+            List.of(new com.plateforme.user.dto.ExperienceProofLink(
+                linkId, "Repo", "https://github.com/example/project", "github", 0)),
+            "  Client NDAs apply ",
+            " Remote ",
+            "freelance"
+        )),
+        USER_ID
+    );
+
+    ProfileMediaBlock block = result.get(0);
+    assertEquals("ONGOING", block.status());
+    assertEquals(List.of("Cut reels", "Color grade"), block.tasks());
+    assertEquals(List.of("Adobe Premiere Pro", "After Effects"), block.tools());
+    assertEquals(1, block.links().size());
+    assertEquals(linkId, block.links().get(0).id());
+    assertEquals("GITHUB", block.links().get(0).platform());
+    assertEquals("Client NDAs apply", block.remarks());
+    assertEquals("Remote", block.location());
+    assertEquals("FREELANCE", block.employmentType());
+  }
+
+  @Test
+  @DisplayName("normalizeBlocks rejects invalid status")
+  void normalizeBlocks_rejectsInvalidStatus() {
+    assertThrows(BusinessException.class, () -> ProfileStoryFieldsSupport.normalizeBlocks(
+        List.of(new ProfileMediaBlock(
+            UUID.randomUUID(), 0, null, null, "Text", null, null, null, List.of(),
+            "ACTIVE", List.of(), List.of(), List.of(), null, null, null)),
+        USER_ID
+    ));
+  }
+}

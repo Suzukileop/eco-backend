@@ -33,7 +33,9 @@ public class NanaBananaImageService {
     private static final String[] STYLE_SUFFIXES = {
             ". Style: photorealistic, high detail, social media background.",
             ". Style: cinematic, dark mood, dramatic lighting.",
-            ". Style: vibrant, energetic colors, modern look."
+            ". Style: vibrant, energetic colors, modern look.",
+            ". Style: minimalist, clean composition, soft gradients.",
+            ". Style: bold contrast, editorial look, premium aesthetic."
     };
 
     private final NanoBananaProperties nanoBananaProperties;
@@ -43,14 +45,18 @@ public class NanaBananaImageService {
     private final VideoSegmentRepository videoSegmentRepository;
 
     public List<String> generateImages(UUID segmentId, String imagePrompt) {
-        return generateImages(segmentId, imagePrompt, "9:16", STYLE_SUFFIXES.length, true, 0L);
+        return generateImages(segmentId, imagePrompt, 3);
+    }
+
+    public List<String> generateImages(UUID segmentId, String imagePrompt, int imageCount) {
+        return generateImages(segmentId, imagePrompt, "9:16", imageCount, true, 0L);
     }
 
     /**
      * Génère des images pour un segment (Nano Banana → stockage R2).
      *
      * @param aspectRatio ratio image (ex. 9:16)
-     * @param imageCount  nombre d'images (1–4)
+     * @param imageCount  nombre d'images (1–5)
      * @param useStyleSuffixes ajoute des suffixes de style (pipeline analyse / régénération)
      * @param storageKeyBatch identifiant de lot pour clés R2 uniques (append galerie)
      */
@@ -69,8 +75,8 @@ public class NanaBananaImageService {
             throw new BusinessException("INVALID_IMAGE_FORMAT",
                     "Format image non supporté : " + aspectRatio);
         }
-        if (imageCount < 1 || imageCount > 4) {
-            throw new BusinessException("INVALID_IMAGE_COUNT", "Nombre d'images autorisé : 1 à 4");
+        if (imageCount < 1 || imageCount > 5) {
+            throw new BusinessException("INVALID_IMAGE_COUNT", "Nombre d'images autorisé : 1 à 5");
         }
         if (nanoBananaProperties.apiKey() == null || nanoBananaProperties.apiKey().isBlank()) {
             throw new ServiceUnavailableException("Nano Banana API non configurée (NANO_BANANA_API_KEY)");

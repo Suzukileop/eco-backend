@@ -27,13 +27,13 @@ public record NicheRequestResponse(
         LocalDateTime updatedAt,
         LocalDateTime activatedAt,
         String nextStep,
-        String stripeCheckoutUrl,
+        String checkoutUrl,
         String rejectionReason,
         UUID agentId,
         String clientEmail,
         String clientFullName
 ) {
-    public NicheRequestResponse withStripeCheckoutUrl(String url) {
+    public NicheRequestResponse withCheckoutUrl(String url) {
         return new NicheRequestResponse(
                 id, uniqueCode, nicheTheme, description, language, nbPostsPerWeek, platforms,
                 refType, refMctCode, refExternalUrl, refFileUrl, monthlyAmountCents, monthlyAmountFormatted,

@@ -79,7 +79,7 @@ class ValidationServiceTest {
 
         assertThat(nr.getStatus()).isEqualTo(NicheStatus.VALIDATED);
         verify(paymentService).createCheckoutSession(requestId, clientId);
-        assertThat(res.stripeCheckoutUrl()).isEqualTo("https://checkout.test");
+        assertThat(res.checkoutUrl()).isEqualTo("https://checkout.test");
     }
 
     @Test
@@ -107,6 +107,29 @@ class ValidationServiceTest {
         assertThat(nr.getDeletedAt()).isNotNull();
         verify(notificationService).createAndSend(eq(agent.getId()), eq("DEMO_REJECTED"), anyString(), anyString(),
                 eq("PLATFORM"), eq(requestId));
+    }
+
+    @Test
+    @DisplayName("skipModelValidation PENDING bot confirmé → VALIDATED")
+    void skipModelValidation_fromPending() {
+        NicheRequest nr = new NicheRequest();
+        nr.setClient(client);
+        nr.setStatus(NicheStatus.PENDING);
+        nr.setBotConfirmed(true);
+        when(nicheRequestRepository.findByIdAndClient_Id(requestId, clientId)).thenReturn(Optional.of(nr));
+        when(scheduledConfigRepository.findByNicheRequest_Id(any())).thenReturn(Optional.empty());
+        when(ecosystemService.toResponse(any(), any())).thenReturn(
+                new com.plateforme.ecosystem.dto.NicheRequestResponse(
+                        requestId, "MCT-X", "T", "D", "FR", 2, java.util.List.of("TIKTOK"),
+                        null, null, null, null, 1000, "10,00 €", "VALIDATED", "UNPAID",
+                        true, null, null, null, null, null, "PAYMENT", null, null, null, "e", "n"
+                ));
+
+        validationService.skipModelValidation(requestId, clientId);
+
+        assertThat(nr.getStatus()).isEqualTo(NicheStatus.VALIDATED);
+        assertThat(nr.getValidatedAt()).isNotNull();
+        verify(paymentService, never()).createCheckoutSession(any(), any());
     }
 
     @Test

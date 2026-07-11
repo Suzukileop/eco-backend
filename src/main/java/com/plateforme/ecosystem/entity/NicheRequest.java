@@ -104,11 +104,11 @@ public class NicheRequest {
     @Column(name = "payment_status", length = 20)
     private PaymentStatus paymentStatus = PaymentStatus.UNPAID;
 
-    @Column(name = "stripe_session_id", length = 300)
-    private String stripeSessionId;
+    @Column(name = "vpi_payment_id", length = 300)
+    private String vpiPaymentId;
 
-    @Column(name = "stripe_subscription_id", length = 300)
-    private String stripeSubscriptionId;
+    @Column(name = "vpi_reference", length = 300)
+    private String vpiReference;
 
     @Column(name = "paid_at")
     private LocalDateTime paidAt;

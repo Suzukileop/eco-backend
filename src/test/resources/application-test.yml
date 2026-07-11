@@ -57,6 +57,8 @@ deepseek:
   temperature: 0.7
   stub-without-key: false
 
-stripe:
-  secret-key: sk_test_placeholder
-  webhook-secret: whsec_test_placeholder
+vpi:
+  client-id: vpi_test_client
+  client-secret: vpi_test_secret
+  key-secret: vpi_test_key
+  environment: PREPROD

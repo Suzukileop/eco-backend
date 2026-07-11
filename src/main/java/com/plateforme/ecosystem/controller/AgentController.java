@@ -1,10 +1,13 @@
 package com.plateforme.ecosystem.controller;
 
+import com.plateforme.ecosystem.dto.AgentDeliverContentDto;
 import com.plateforme.ecosystem.dto.AgentProposeDto;
 import com.plateforme.ecosystem.dto.ChatMessageDto;
 import com.plateforme.ecosystem.dto.NicheRequestResponse;
 import com.plateforme.ecosystem.service.AgentEcosystemService;
 import com.plateforme.ecosystem.service.DeepSeekBotService;
+import com.plateforme.scheduler.dto.ScheduledPostResponse;
+import com.plateforme.scheduler.entity.Platform;
 import com.plateforme.shared.dto.PagedResponse;
 import com.plateforme.user.entity.User;
 import io.swagger.v3.oas.annotations.Operation;
@@ -48,6 +51,29 @@ public class AgentController {
             @RequestParam(defaultValue = "20") int size) {
         Pageable pageable = PageRequest.of(page, size);
         return ResponseEntity.ok(PagedResponse.fromPage(agentEcosystemService.getPendingRequests(pageable)));
+    }
+
+    @Operation(summary = "Lister les niches actives (livraison de contenu)")
+    @GetMapping("/niche-requests/active")
+    @PreAuthorize("hasAnyRole('AGENT','ADMIN')")
+    public ResponseEntity<PagedResponse<NicheRequestResponse>> getActiveNiches(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        Pageable pageable = PageRequest.of(page, Math.min(Math.max(size, 1), 50));
+        return ResponseEntity.ok(PagedResponse.fromPage(agentEcosystemService.getActiveNiches(pageable)));
+    }
+
+    @Operation(summary = "Contenus livrés pour une niche active")
+    @GetMapping("/niche-requests/{id}/delivered-content")
+    @PreAuthorize("hasAnyRole('AGENT','ADMIN')")
+    public ResponseEntity<PagedResponse<ScheduledPostResponse>> getDeliveredContent(
+            @PathVariable UUID id,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        UUID agentId = getCurrentUserId();
+        Pageable pageable = PageRequest.of(page, Math.min(Math.max(size, 1), 50));
+        return ResponseEntity.ok(
+                PagedResponse.fromPage(agentEcosystemService.getDeliveredContent(id, agentId, pageable)));
     }
 
     @Operation(summary = "Détail demande pour l'agent")
@@ -102,6 +128,19 @@ public class AgentController {
             @Valid @RequestBody AgentProposeDto dto) {
         UUID agentId = getCurrentUserId();
         return ResponseEntity.ok(agentEcosystemService.proposeModel(id, agentId, dto));
+    }
+
+    @Operation(summary = "Livrer un contenu au client pour une niche active")
+    @PostMapping(value = "/niche-requests/{id}/deliver-content", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAnyRole('AGENT','ADMIN')")
+    public ResponseEntity<ScheduledPostResponse> deliverContent(
+            @PathVariable UUID id,
+            @RequestPart("file") MultipartFile file,
+            @RequestParam Platform platform,
+            @RequestParam(required = false) String caption) {
+        UUID agentId = getCurrentUserId();
+        AgentDeliverContentDto dto = new AgentDeliverContentDto(platform, caption);
+        return ResponseEntity.ok(agentEcosystemService.deliverContent(id, agentId, file, dto));
     }
 
     private UUID getCurrentUserId() {

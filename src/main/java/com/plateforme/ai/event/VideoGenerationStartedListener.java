@@ -15,6 +15,6 @@ public class VideoGenerationStartedListener {
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onVideoGenerationStarted(VideoGenerationStartedEvent event) {
         videoSegmentVideoAsyncProcessor.processVideoGenerationAsync(
-                event.segmentId(), event.userId(), event.durationSeconds());
+                event.segmentId(), event.userId(), event.durationSeconds(), event.videoPrompt(), event.aspectRatio());
     }
 }

@@ -1,14 +1,51 @@
 package com.plateforme.user.dto;
 
+import java.time.LocalDateTime;
+import java.util.List;
 import java.util.UUID;
 
 public record CreatorProfileDto(
         UUID id,
         UUID userId,
+        String fullName,
+        String avatarUrl,
+        String coverUrl,
+        Integer coverObjectPositionY,
         String bio,
-        String niche,
+        String specialite,
         String websiteUrl,
         String socialLinks,
         Boolean isVerified,
-        long portfolioCount
+        long portfolioCount,
+        String languages,
+        String ctaLabel,
+        String ctaUrl,
+        String locationCity,
+        String locationCountry,
+        Double locationLat,
+        Double locationLng,
+        String timezoneId,
+        String contactAddress,
+        String contactPhone,
+        String contactEmail,
+        String availabilityHours,
+        Boolean isAvailable,
+        String contactVisibility,
+        String studioHeaderLayout,
+        String studioHeaderContentStyle,
+        String studioTabNavAlign,
+        List<ProfileMediaBlock> whyMeBlocks,
+        List<ProfileMediaBlock> experienceBlocks,
+        Integer yearsOfExperience,
+        List<String> strengthsToolsMastered,
+        CreatorReputationDto reputation,
+        long profileVisits,
+        String gender,
+        List<String> spokenLanguages,
+        List<ProfileServiceDto> profileServices,
+        List<FaqItemDto> faqItems,
+        List<ProfileLinkDto> profileLinks,
+        LocalDateTime memberSince,
+        String responseTimeLabel,
+        Integer responseTimeSampleCount
 ) {}

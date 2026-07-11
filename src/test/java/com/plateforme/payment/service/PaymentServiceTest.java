@@ -4,6 +4,7 @@ import com.plateforme.ecosystem.entity.NicheRequest;
 import com.plateforme.ecosystem.entity.NicheStatus;
 import com.plateforme.ecosystem.entity.PaymentStatus;
 import com.plateforme.ecosystem.repository.NicheRequestRepository;
+import com.plateforme.payment.client.VanillaPayClient;
 import com.plateforme.scheduler.entity.ScheduledConfig;
 import com.plateforme.scheduler.repository.ScheduledConfigRepository;
 import com.plateforme.shared.exception.BusinessException;
@@ -32,6 +33,9 @@ import static org.mockito.Mockito.*;
 class PaymentServiceTest {
 
     @Mock
+    private VanillaPayClient vanillaPayClient;
+
+    @Mock
     private NicheRequestRepository nicheRequestRepository;
 
     @Mock
@@ -44,8 +48,12 @@ class PaymentServiceTest {
     private PaymentService paymentService;
 
     @BeforeEach
-    void setFrontendUrl() {
+    void setUp() {
         ReflectionTestUtils.setField(paymentService, "frontendUrl", "http://localhost:3000");
+        ReflectionTestUtils.setField(paymentService, "backendPublicUrl", "http://localhost:8080");
+        ReflectionTestUtils.setField(paymentService, "currency", "MGA");
+        ReflectionTestUtils.setField(paymentService, "paymentMethod", "mobile_money");
+        ReflectionTestUtils.setField(paymentService, "eurToMgaRate", 4920L);
     }
 
     @Test
@@ -71,17 +79,19 @@ class PaymentServiceTest {
         assertThat(nr.getStatus()).isEqualTo(NicheStatus.ACTIVE);
         verify(scheduledConfigRepository).save(argThat(saved -> {
             ScheduledConfig c = (ScheduledConfig) saved;
-            return c.getPublicationSlots() != null && c.getPublicationSlots().size() == 3;
+            return c.getPublicationSlots() != null && c.getPublicationSlots().isEmpty();
         }));
         verify(notificationService).createAndSend(eq(client.getId()), eq("ECOSYSTEM_ACTIVE"), anyString(),
                 anyString(), eq("BOTH"), eq(rid));
+        verify(notificationService).notifyAgentOrAll(isNull(), eq("NICHE_ACTIVATED"), anyString(),
+                anyString(), eq(rid));
     }
 
     @Test
-    @DisplayName("createCheckoutSession : simulation sans clé Stripe → payé, actif, URL succès simulée")
+    @DisplayName("createCheckoutSession : simulation sans VPI → payé, actif, URL succès simulée")
     void createCheckoutSession_simulation_paidAndActive() {
-        ReflectionTestUtils.setField(paymentService, "simulateWithoutStripe", true);
-        ReflectionTestUtils.setField(paymentService, "stripeSecretKey", "");
+        ReflectionTestUtils.setField(paymentService, "simulateWithoutVpi", true);
+        when(vanillaPayClient.isConfigured()).thenReturn(false);
 
         UUID requestId = UUID.randomUUID();
         UUID clientId = UUID.randomUUID();
@@ -94,7 +104,7 @@ class PaymentServiceTest {
         nr.setClient(client);
         nr.setStatus(NicheStatus.VALIDATED);
         nr.setNicheTheme("Thème");
-        nr.setMonthlyAmountCents(1000);
+        nr.setMonthlyAmountCents(60_000);
         nr.setPlatforms(new ArrayList<>(List.of("TIKTOK")));
 
         when(nicheRequestRepository.findByIdAndClient_Id(requestId, clientId)).thenReturn(Optional.of(nr));
@@ -106,23 +116,25 @@ class PaymentServiceTest {
         String url = paymentService.createCheckoutSession(requestId, clientId);
 
         assertThat(url).isEqualTo(
-                "http://localhost:3000/dashboard/requests/" + requestId + "?payment=success&simulated=true");
+                "http://localhost:3000/dashboard/ecosystem/" + requestId + "?payment=success&simulated=true");
         assertThat(nr.getPaymentStatus()).isEqualTo(PaymentStatus.PAID);
         assertThat(nr.getStatus()).isEqualTo(NicheStatus.ACTIVE);
-        assertThat(nr.getStripeSubscriptionId()).startsWith("sim_sub_");
+        assertThat(nr.getVpiReference()).startsWith("sim_ref_");
         verify(notificationService).createAndSend(eq(clientId), eq("ECOSYSTEM_ACTIVE"), anyString(),
                 anyString(), eq("BOTH"), eq(requestId));
+        verify(notificationService).notifyAgentOrAll(isNull(), eq("NICHE_ACTIVATED"), anyString(),
+                anyString(), eq(requestId));
     }
 
     @Test
-    @DisplayName("createCheckoutSession : sans clé ni simulation → STRIPE_NOT_CONFIGURED")
-    void createCheckoutSession_noStripe_throws() {
-        ReflectionTestUtils.setField(paymentService, "simulateWithoutStripe", false);
-        ReflectionTestUtils.setField(paymentService, "stripeSecretKey", "");
+    @DisplayName("createCheckoutSession : sans VPI ni simulation → VPI_NOT_CONFIGURED")
+    void createCheckoutSession_noVpi_throws() {
+        ReflectionTestUtils.setField(paymentService, "simulateWithoutVpi", false);
+        when(vanillaPayClient.isConfigured()).thenReturn(false);
 
         assertThatThrownBy(() -> paymentService.createCheckoutSession(UUID.randomUUID(), UUID.randomUUID()))
                 .isInstanceOf(BusinessException.class)
-                .hasFieldOrPropertyWithValue("code", "STRIPE_NOT_CONFIGURED");
+                .hasFieldOrPropertyWithValue("code", "VPI_NOT_CONFIGURED");
 
         verifyNoInteractions(nicheRequestRepository);
     }

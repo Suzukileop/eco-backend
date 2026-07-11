@@ -52,6 +52,10 @@ public class ScheduledPost {
     @Column(name = "niche_ref", length = 20)
     private String nicheRef;
 
+    /** Numéro séquentiel de livraison agent pour cette niche (1, 2, 3…). */
+    @Column(name = "delivery_number")
+    private Integer deliveryNumber;
+
     @Column(name = "scheduled_at", nullable = false)
     private LocalDateTime scheduledAt;
 

@@ -47,7 +47,7 @@ public class ValidationService {
                     .orElse(nr);
             return ecosystemService.toResponse(fresh,
                     scheduledConfigRepository.findByNicheRequest_Id(fresh.getId()).orElse(null)
-            ).withStripeCheckoutUrl(checkoutUrl);
+            ).withCheckoutUrl(checkoutUrl);
         }
 
         if (dto.rejectionReason() == null || dto.rejectionReason().isBlank()) {
@@ -64,14 +64,43 @@ public class ValidationService {
             notificationService.createAndSend(
                     nr.getAgent().getId(),
                     "DEMO_REJECTED",
-                    "Modèle refusé",
-                    "Le client a refusé le modèle de validation (" + code + ") : " + dto.rejectionReason(),
+                    "Validation model rejected",
+                    "The client rejected the validation model (" + code + "): " + dto.rejectionReason(),
                     "PLATFORM",
                     requestId
             );
         }
 
         log.info("Demande rejetée id={} par client={}", requestId, clientId);
+
+        return ecosystemService.toResponse(nr,
+                scheduledConfigRepository.findByNicheRequest_Id(nr.getId()).orElse(null));
+    }
+
+    /**
+     * Le client ignore l'étape de validation modèle (sans accepter/refuser la démo)
+     * et passe directement au paiement.
+     */
+    public NicheRequestResponse skipModelValidation(UUID requestId, UUID clientId) {
+        NicheRequest nr = nicheRequestRepository.findByIdAndClient_Id(requestId, clientId)
+                .orElseThrow(() -> new BusinessException("NICHE_REQUEST_NOT_FOUND",
+                        "Demande introuvable"));
+
+        if (nr.getStatus() == NicheStatus.PENDING) {
+            if (!Boolean.TRUE.equals(nr.getBotConfirmed())) {
+                throw new BusinessException("BOT_NOT_CONFIRMED",
+                        "Confirmation bot requise avant de passer au paiement");
+            }
+        } else if (nr.getStatus() != NicheStatus.PROPOSED) {
+            throw new BusinessException("CANNOT_SKIP_MODEL",
+                    "Impossible d'ignorer la validation dans cet état");
+        }
+
+        nr.setStatus(NicheStatus.VALIDATED);
+        nr.setValidatedAt(LocalDateTime.now());
+        nicheRequestRepository.save(nr);
+
+        log.info("Validation modèle ignorée id={} par client={}", requestId, clientId);
 
         return ecosystemService.toResponse(nr,
                 scheduledConfigRepository.findByNicheRequest_Id(nr.getId()).orElse(null));

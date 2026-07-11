@@ -355,4 +355,38 @@ class SchedulerEcosystemServiceTest {
 
         verify(scheduledConfigRepository, never()).save(any());
     }
+
+    @Test
+    @DisplayName("getPostsByNicheRequest : liste les posts liés à une niche")
+    void getPostsByNicheRequest_returnsPosts() {
+        UUID requestId = UUID.randomUUID();
+        NicheRequest nr = new NicheRequest();
+        nr.setId(requestId);
+        nr.setClient(client);
+
+        when(nicheRequestRepository.findByIdAndClient_Id(requestId, clientId)).thenReturn(Optional.of(nr));
+
+        ScheduledPost post = new ScheduledPost();
+        post.setId(UUID.randomUUID());
+        post.setClient(client);
+        post.setNicheRequest(nr);
+        post.setPlatform(Platform.TIKTOK);
+        post.setContentUrl("https://cdn.example.com/video.mp4");
+        post.setContentType(ContentType.EXTERNAL_URL);
+        post.setCaption("Test");
+        post.setScheduledAt(LocalDateTime.now().plusDays(1));
+        post.setStatus(PostStatus.SCHEDULED);
+        post.setCreatedAt(LocalDateTime.now());
+
+        when(scheduledPostRepository.findByNicheRequest_IdAndClient_Id(
+                eq(requestId), eq(clientId), any()))
+                .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(post)));
+
+        var page = schedulerEcosystemService.getPostsByNicheRequest(
+                clientId, requestId, PageRequest.of(0, 20));
+
+        assertThat(page.getContent()).hasSize(1);
+        assertThat(page.getContent().get(0).platform()).isEqualTo(Platform.TIKTOK);
+        assertThat(page.getContent().get(0).contentUrl()).isEqualTo("https://cdn.example.com/video.mp4");
+    }
 }

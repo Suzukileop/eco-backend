@@ -9,6 +9,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -16,6 +17,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.io.IOException;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -54,6 +57,7 @@ public class StorageController {
         if (objectKey.isBlank()) {
             return ResponseEntity.notFound().build();
         }
+        objectKey = decodeObjectKey(objectKey);
 
         Path base = Path.of(localDir).toAbsolutePath().normalize();
         Path target = base.resolve(objectKey).normalize();
@@ -69,9 +73,24 @@ public class StorageController {
         MediaType mediaType = contentType != null ? MediaType.parseMediaType(contentType) : MediaType.APPLICATION_OCTET_STREAM;
 
         FileSystemResource resource = new FileSystemResource(target);
-        return ResponseEntity.ok()
+        ResponseEntity.BodyBuilder response = ResponseEntity.ok()
                 .contentType(mediaType)
-                .contentLength(resource.contentLength())
-                .body(resource);
+                .contentLength(resource.contentLength());
+        String disposition = request.getParameter("disposition");
+        String filename = request.getParameter("filename");
+        if ("attachment".equalsIgnoreCase(disposition) && filename != null && !filename.isBlank()) {
+            String safe = filename.replace("\"", "").replace("\r", "").replace("\n", "").trim();
+            response.header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + safe + "\"");
+        }
+        return response.body(resource);
+    }
+
+    /** Décode %20 et autres séquences — le fichier sur disque utilise le nom réel (espaces). */
+    private static String decodeObjectKey(String raw) {
+        try {
+            return URLDecoder.decode(raw, StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException ex) {
+            return raw;
+        }
     }
 }

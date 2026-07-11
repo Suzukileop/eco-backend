@@ -1,12 +1,21 @@
 package com.plateforme.ecosystem.service;
 
+import com.plateforme.ecosystem.dto.AgentDeliverContentDto;
 import com.plateforme.ecosystem.dto.AgentProposeDto;
 import com.plateforme.ecosystem.dto.NicheRequestResponse;
 import com.plateforme.ecosystem.entity.NicheRequest;
 import com.plateforme.ecosystem.entity.NicheStatus;
 import com.plateforme.ecosystem.repository.NicheRequestRepository;
 import com.plateforme.ecosystem.storage.StorageService;
+import com.plateforme.ecosystem.storage.StorageObjectKeys;
+import com.plateforme.scheduler.dto.ScheduledPostResponse;
+import com.plateforme.scheduler.entity.ContentType;
+import com.plateforme.scheduler.entity.Platform;
+import com.plateforme.scheduler.entity.PostStatus;
+import com.plateforme.scheduler.entity.ScheduledConfig;
+import com.plateforme.scheduler.entity.ScheduledPost;
 import com.plateforme.scheduler.repository.ScheduledConfigRepository;
+import com.plateforme.scheduler.repository.ScheduledPostRepository;
 import com.plateforme.shared.exception.BusinessException;
 import com.plateforme.shared.service.NotificationService;
 import com.plateforme.user.entity.User;
@@ -30,6 +39,7 @@ import java.util.UUID;
 public class AgentEcosystemService {
 
     private static final long MAX_DEMO_BYTES = 500L * 1024 * 1024;
+    private static final long MAX_DELIVERY_BYTES = 500L * 1024 * 1024;
 
     private final NicheRequestRepository nicheRequestRepository;
     private final UserRepository userRepository;
@@ -37,6 +47,7 @@ public class AgentEcosystemService {
     private final EcosystemService ecosystemService;
     private final StorageService storageService;
     private final ScheduledConfigRepository scheduledConfigRepository;
+    private final ScheduledPostRepository scheduledPostRepository;
 
     @Transactional(readOnly = true)
     public Page<NicheRequestResponse> getPendingRequests(Pageable pageable) {
@@ -78,8 +89,8 @@ public class AgentEcosystemService {
         notificationService.createAndSend(
                 nr.getClient().getId(),
                 "DEMO_READY",
-                "Modèle de validation prêt",
-                "Votre modèle de validation est prêt !",
+                "Validation model ready",
+                "Your agent published the validation model for \"" + nr.getNicheTheme() + "\". Review and approve it.",
                 "BOTH",
                 requestId
         );
@@ -117,8 +128,7 @@ public class AgentEcosystemService {
         }
 
         String ct = file.getContentType() != null ? file.getContentType() : "application/octet-stream";
-        String key = "demos/" + requestId + "/" + UUID.randomUUID() + "-"
-                + Objects.requireNonNullElse(file.getOriginalFilename(), "demo.bin");
+        String key = StorageObjectKeys.uniqueObjectKey("demos", requestId, file.getOriginalFilename());
         try {
             String url = storageService.uploadPublicFile(key, file.getInputStream(), file.getSize(), ct);
             nr.setDemoContentUrl(url);
@@ -161,5 +171,142 @@ public class AgentEcosystemService {
             log.error("Upload vidéo modèle échoué : {}", e.getMessage());
             throw new BusinessException("UPLOAD_FAILED", "Impossible d'enregistrer la vidéo modèle");
         }
+    }
+
+    @Transactional(readOnly = true)
+    public Page<NicheRequestResponse> getActiveNiches(Pageable pageable) {
+        return nicheRequestRepository
+                .findByStatusOrderByActivatedAtDesc(NicheStatus.ACTIVE, pageable)
+                .map(n -> ecosystemService.toResponse(n,
+                        scheduledConfigRepository.findByNicheRequest_Id(n.getId()).orElse(null)));
+    }
+
+    @Transactional(readOnly = true)
+    public Page<ScheduledPostResponse> getDeliveredContent(UUID requestId, UUID agentId, Pageable pageable) {
+        assertAgentRole(agentId);
+        NicheRequest nr = loadActiveNicheForDelivery(requestId);
+        UUID clientId = nr.getClient().getId();
+        return scheduledPostRepository
+                .findByNicheRequest_IdAndClient_Id(requestId, clientId, pageable)
+                .map(this::toPostResponse);
+    }
+
+    public ScheduledPostResponse deliverContent(
+            UUID requestId,
+            UUID agentId,
+            MultipartFile file,
+            AgentDeliverContentDto dto) {
+        assertAgentRole(agentId);
+        NicheRequest nr = loadActiveNicheForDelivery(requestId);
+        validatePlatformForNiche(nr, dto.platform());
+
+        if (file == null || file.isEmpty()) {
+            throw new BusinessException("FILE_REQUIRED", "Fichier requis");
+        }
+        if (file.getSize() > MAX_DELIVERY_BYTES) {
+            throw new BusinessException("FILE_TOO_LARGE", "Taille maximale 500 Mo");
+        }
+
+        String ct = file.getContentType() != null ? file.getContentType() : "application/octet-stream";
+        String key = StorageObjectKeys.uniqueObjectKey("niche-deliveries", requestId, file.getOriginalFilename());
+
+        String contentUrl;
+        try {
+            contentUrl = storageService.uploadPublicFile(key, file.getInputStream(), file.getSize(), ct);
+        } catch (Exception e) {
+            log.error("Upload contenu niche échoué : {}", e.getMessage());
+            throw new BusinessException("UPLOAD_FAILED", "Impossible d'enregistrer le contenu");
+        }
+
+        ScheduledConfig cfg = scheduledConfigRepository.findByNicheRequest_Id(nr.getId())
+                .orElseThrow(() -> new BusinessException("SCHEDULE_CONFIG_NOT_FOUND",
+                        "Configuration planificateur introuvable"));
+
+        LocalDateTime now = LocalDateTime.now();
+        int deliveryNumber = scheduledPostRepository.findMaxDeliveryNumberByNicheRequestId(requestId) + 1;
+        String defaultCaption = "Content #" + deliveryNumber;
+
+        ScheduledPost post = new ScheduledPost();
+        post.setClient(nr.getClient());
+        post.setScheduledConfig(cfg);
+        post.setNicheRequest(nr);
+        post.setPlatform(dto.platform());
+        post.setContentUrl(contentUrl);
+        post.setContentType(ContentType.UPLOADED);
+        post.setDeliveryNumber(deliveryNumber);
+        post.setCaption(dto.caption() != null && !dto.caption().isBlank()
+                ? dto.caption().trim()
+                : defaultCaption);
+        post.setNicheRef(nr.getUniqueCode());
+        post.setScheduledAt(now);
+        post.setStatus(PostStatus.PUBLISHED);
+        post.setPublishedAt(now);
+
+        post = scheduledPostRepository.save(post);
+
+        notificationService.createAndSend(
+                nr.getClient().getId(),
+                "CONTENT_DELIVERED",
+                "New content available",
+                "Your agent delivered " + defaultCaption + " for \"" + nr.getNicheTheme() + "\".",
+                "BOTH",
+                requestId,
+                post.getId()
+        );
+
+        log.info("Agent={} a livré un contenu pour nicheRequest={} postId={}", agentId, requestId, post.getId());
+        return toPostResponse(post);
+    }
+
+    private NicheRequest loadActiveNicheForDelivery(UUID requestId) {
+        NicheRequest nr = nicheRequestRepository.findById(requestId)
+                .orElseThrow(() -> new BusinessException("NICHE_REQUEST_NOT_FOUND",
+                        "Demande introuvable : " + requestId));
+        if (nr.getStatus() != NicheStatus.ACTIVE) {
+            throw new BusinessException("NICHE_NOT_ACTIVE",
+                    "Seules les niches actives acceptent de nouveaux contenus");
+        }
+        return nr;
+    }
+
+    private void validatePlatformForNiche(NicheRequest nr, Platform platform) {
+        if (nr.getPlatforms() == null || nr.getPlatforms().isEmpty()) {
+            return;
+        }
+        String platformName = platform.name();
+        boolean allowed = nr.getPlatforms().stream()
+                .anyMatch(p -> Objects.equals(p, platformName));
+        if (!allowed) {
+            throw new BusinessException("INVALID_PLATFORM",
+                    "Plateforme non autorisée pour cette niche : " + platformName);
+        }
+    }
+
+    private void assertAgentRole(UUID agentId) {
+        User agent = userRepository.findByIdAndDeletedAtIsNull(agentId)
+                .orElseThrow(() -> new BusinessException("USER_NOT_FOUND", "Utilisateur introuvable"));
+        boolean allowedRole = agent.getRoles().stream()
+                .anyMatch(r -> Objects.equals(r.getName(), "ROLE_AGENT")
+                        || Objects.equals(r.getName(), "ROLE_ADMIN"));
+        if (!allowedRole) {
+            throw new BusinessException("AGENT_ROLE_REQUIRED", "Rôle agent ou admin requis");
+        }
+    }
+
+    private ScheduledPostResponse toPostResponse(ScheduledPost p) {
+        return new ScheduledPostResponse(
+                p.getId(),
+                p.getPlatform(),
+                p.getContentUrl(),
+                p.getContentType(),
+                p.getCaption(),
+                p.getNicheRef(),
+                p.getDeliveryNumber(),
+                p.getScheduledAt(),
+                p.getStatus(),
+                p.getPublishedAt(),
+                p.getErrorMessage(),
+                p.getCreatedAt()
+        );
     }
 }

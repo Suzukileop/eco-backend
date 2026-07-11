@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.plateforme.ai.dto.CompositionResponse;
 import com.plateforme.ai.dto.CreateCompositionRequest;
+import com.plateforme.ai.dto.ExportCompositionRequest;
 import com.plateforme.ai.dto.ExportStatusResponse;
 import com.plateforme.ai.dto.SaveCompositionRequest;
 import com.plateforme.ai.dto.UploadAssetResponse;
@@ -192,15 +193,20 @@ public class CompositionService {
     // ── Export ────────────────────────────────────────────────────────────────
 
     @Transactional
-    public ExportStatusResponse startExport(UUID compositionId, UUID userId) {
+    public ExportStatusResponse startExport(UUID compositionId, UUID userId, ExportCompositionRequest request) {
         Composition composition = compositionRepository.findByIdAndUserIdAndDeletedAtIsNull(compositionId, userId)
                 .orElseThrow(() -> new BusinessException("COMPOSITION_NOT_FOUND",
                         "Composition introuvable ou accès refusé"));
 
         if ("exporting".equals(composition.getExportStatus())) {
-            return new ExportStatusResponse("exporting", null, 10,
+            return new ExportStatusResponse("exporting",
+                    null,
+                    compositionExportService.getProgress(compositionId),
                     composition.getExportJobId() != null ? composition.getExportJobId() : "pending");
         }
+
+        ExportCompositionRequest opts = request != null ? request : new ExportCompositionRequest(
+                null, null, null, null, null);
 
         String jobId = UUID.randomUUID().toString();
         composition.setExportStatus("exporting");
@@ -209,10 +215,10 @@ public class CompositionService {
         composition.setUpdatedAt(LocalDateTime.now());
         compositionRepository.save(composition);
 
-        log.info("Export démarré pour composition {} (job={})", compositionId, jobId);
+        log.info("Export démarré pour composition {} (job={}, resolution={}, fps={})",
+                compositionId, jobId, opts.resolvedResolution(), opts.resolvedFps());
 
-        // Delegate to separate bean so @Async proxy applies correctly
-        compositionExportService.runExport(compositionId);
+        compositionExportService.runExport(compositionId, opts);
 
         return new ExportStatusResponse("exporting", null, 0, jobId);
     }
@@ -223,14 +229,15 @@ public class CompositionService {
                 .orElseThrow(() -> new BusinessException("COMPOSITION_NOT_FOUND",
                         "Composition introuvable ou accès refusé"));
 
-        int progress = switch (composition.getExportStatus() != null ? composition.getExportStatus() : "idle") {
-            case "exporting" -> 50;
+        String status = composition.getExportStatus() != null ? composition.getExportStatus() : "idle";
+        int progress = switch (status) {
+            case "exporting" -> compositionExportService.getProgress(compositionId);
             case "done" -> 100;
             default -> 0;
         };
 
         return new ExportStatusResponse(
-                composition.getExportStatus() != null ? composition.getExportStatus() : "idle",
+                status,
                 composition.getExportUrl(),
                 progress,
                 composition.getExportJobId()

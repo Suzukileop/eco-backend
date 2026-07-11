@@ -27,6 +27,10 @@ import java.util.UUID;
 public class MiniMaxVideoService {
 
     private static final Set<Integer> ALLOWED_DURATIONS = Set.of(6, 10);
+
+    private static int toSupportedDuration(int durationSeconds) {
+        return durationSeconds <= 6 ? 6 : 10;
+    }
     private static final int MAX_POLL_ATTEMPTS = 120;
     private static final long POLL_INTERVAL_MS = 3_000L;
 
@@ -36,12 +40,13 @@ public class MiniMaxVideoService {
     private final StorageService storageService;
     private final VideoSegmentRepository videoSegmentRepository;
 
-    public String generateVideo(UUID segmentId, String imagePrompt, int durationSeconds) {
-        if (!ALLOWED_DURATIONS.contains(durationSeconds)) {
+    public String generateVideo(UUID segmentId, String promptText, int durationSeconds, String aspectRatio) {
+        int supported = toSupportedDuration(durationSeconds);
+        if (!ALLOWED_DURATIONS.contains(supported)) {
             throw new BusinessException("INVALID_VIDEO_DURATION", "Durée vidéo autorisée : 6 ou 10 secondes");
         }
-        if (imagePrompt == null || imagePrompt.isBlank()) {
-            throw new BusinessException("IMAGE_PROMPT_REQUIRED", "Prompt image manquant pour ce segment");
+        if (promptText == null || promptText.isBlank()) {
+            throw new BusinessException("IMAGE_PROMPT_REQUIRED", "Prompt manquant pour ce segment");
         }
         if (falasProperties.apiKey() == null || falasProperties.apiKey().isBlank()) {
             throw new ServiceUnavailableException("fal.ai API non configurée (FALAS_API_KEY)");
@@ -51,23 +56,22 @@ public class MiniMaxVideoService {
                 .orElseThrow(() -> new BusinessException("SEGMENT_NOT_FOUND",
                         "Segment introuvable : " + segmentId));
 
-        String videoPrompt = imagePrompt
-                + ", smooth motion, seamless loop, social media background, no text, no people, 4K quality";
-
-        String tempUrl = callFalQueue(videoPrompt, durationSeconds);
+        String resolvedAspectRatio = (aspectRatio != null && !aspectRatio.isBlank()) ? aspectRatio : "9:16";
+        String tempUrl = callFalQueue(promptText, supported, resolvedAspectRatio);
         return downloadAndUploadToR2(analysisId, segmentId, tempUrl);
     }
 
-    private String callFalQueue(String videoPrompt, int durationSeconds) {
-        FalQueueHandle handle = submitQueueRequest(videoPrompt, durationSeconds);
+    private String callFalQueue(String videoPrompt, int durationSeconds, String aspectRatio) {
+        FalQueueHandle handle = submitQueueRequest(videoPrompt, durationSeconds, aspectRatio);
         waitUntilCompleted(handle);
         return fetchResultVideoUrl(handle);
     }
 
-    private FalQueueHandle submitQueueRequest(String videoPrompt, int durationSeconds) {
+    private FalQueueHandle submitQueueRequest(String videoPrompt, int durationSeconds, String aspectRatio) {
         ObjectNode body = objectMapper.createObjectNode();
         body.put("prompt", videoPrompt);
         body.put("duration", String.valueOf(durationSeconds));
+        body.put("aspect_ratio", aspectRatio);
 
         try {
             String raw = aiWebClient.post()

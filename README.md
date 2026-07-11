@@ -26,6 +26,39 @@ Exemple `PUT /api/scheduler/config/{requestId}` (pour **N** publications / semai
 
 (`dayOfWeek` : **0–6**, même échelle que l’ancien champ `publication_days` ; `time` : **HH:mm** en 24 h. Les doublons exacts jour+heure sont rejetés.)
 
+### Clés API (Grok, Nano Banana, fal.ai, DeepSeek)
+
+**Priorité de configuration** (Spring Boot) :
+
+1. **Variable d’environnement** (CI / prod / shell local) — ex. `export NANO_BANANA_API_KEY=...`
+2. **Profil `local`** + **`src/main/resources/application-local.yml`** (fichier **ignoré par Git**) :
+
+   ```bash
+   cd backend
+   SPRING_PROFILES_ACTIVE=local mvn spring-boot:run
+   ```
+
+3. **Modèle sans secrets** : copier `backend/.env.example` → `.env.local`, remplir les clés, puis les exporter ou les dupliquer dans `application-local.yml`.
+
+| Clé / variable | Service | Usage |
+|----------------|---------|--------|
+| `GROK_API_KEY` | xAI Grok | Analyse vidéo plan par plan |
+| `NANO_BANANA_API_KEY` | Google Gemini Image | Génération fonds (`NanaBananaImageService`) |
+| `FALAS_API_KEY` | fal.ai | Génération vidéo MiniMax |
+| `DEEPSEEK_API_KEY` | DeepSeek | Bot écosystème |
+
+Configuration dans `application.yml` :
+
+```yaml
+nano-banana:
+  api-url: https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent
+  api-key: ${NANO_BANANA_API_KEY:}
+```
+
+La clé **ne doit jamais** être commitée dans `application.yml`. En local, utilisez `application-local.yml` ou `NANO_BANANA_API_KEY`.
+
+Si Google renvoie `403 PERMISSION_DENIED` avec *« API key was reported as leaked »* : la clé est révoquée — créez-en une nouvelle dans [Google AI Studio](https://aistudio.google.com/apikey) et mettez à jour `application-local.yml` ou la variable d’environnement.
+
 ### Clé DeepSeek (bot)
 
 1. **Recommandé (CI / serveur)** : variable d’environnement  
@@ -68,6 +101,9 @@ En production, un **custom domain** sur le bucket est préférable au seul `r2.d
 | Variable | Rôle |
 |----------|------|
 | `DEEPSEEK_API_KEY` | Appels bot `/api/ecosystem/bot/**` |
+| `GROK_API_KEY` | Analyse vidéo Grok |
+| `NANO_BANANA_API_KEY` | Génération images Gemini (Nano Banana) |
+| `FALAS_API_KEY` | Génération vidéo fal.ai |
 | `STORAGE_PUBLIC_BASE_URL` | Base URL des liens `/api/storage/**` (mode stockage local) |
 | `STRIPE_SECRET_KEY` | Sessions Checkout + API Stripe |
 | `STRIPE_WEBHOOK_SECRET` | Validation signature webhook |

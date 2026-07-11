@@ -1,27 +1,39 @@
 package com.plateforme.marketplace.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.plateforme.marketplace.dto.ContentPostResponse;
 import com.plateforme.marketplace.dto.CreatorProfileResponse;
 import com.plateforme.marketplace.dto.SocialLink;
-import com.plateforme.marketplace.entity.ContentPost;
 import com.plateforme.marketplace.repository.ContentPostRepository;
+import com.plateforme.marketplace.repository.MarketplaceProductRepository;
+import com.plateforme.marketplace.util.SocialLinksJsonParser;
 import com.plateforme.shared.exception.BusinessException;
+import com.plateforme.user.dto.ContactVisibilityLevel;
+import com.plateforme.user.dto.ContactVisibilitySettings;
+import com.plateforme.user.dto.FaqItemDto;
+import com.plateforme.user.dto.ProfileLinkDto;
+import com.plateforme.user.dto.ProfileMediaBlock;
+import com.plateforme.user.dto.ProfileServiceDto;
 import com.plateforme.user.entity.CreatorProfile;
 import com.plateforme.user.entity.User;
+import com.plateforme.user.repository.CreatorFollowRepository;
 import com.plateforme.user.repository.CreatorProfileRepository;
+import com.plateforme.user.service.CreatorFollowService;
+import com.plateforme.user.service.CreatorPortfolioService;
+import com.plateforme.user.service.PortfolioSettingsSupport;
+import com.plateforme.user.service.CreatorResponseTimeService;
+import com.plateforme.user.service.CreatorReviewService;
+import com.plateforme.user.service.ProfileExtensionsSupport;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
@@ -29,114 +41,370 @@ import java.util.UUID;
 @Slf4j
 public class MarketplaceService {
 
+    private record ResolvedPublicContact(
+            String websiteUrl,
+            List<SocialLink> socialLinks,
+            String phone,
+            String contactEmail,
+            String availabilityHours,
+            String contactAddress,
+            String languages,
+            String ctaLabel,
+            String ctaUrl,
+            String timezoneId,
+            List<ProfileMediaBlock> whyMeBlocks,
+            List<ProfileMediaBlock> experienceBlocks,
+            Integer yearsOfExperience,
+            List<String> strengthsToolsMastered,
+            String gender,
+            List<String> spokenLanguages,
+            List<ProfileServiceDto> profileServices,
+            List<FaqItemDto> faqItems,
+            List<ProfileLinkDto> profileLinks,
+            String responseTimeLabel,
+            Integer responseTimeSampleCount,
+            boolean membersOnlyContactAvailable
+    ) {}
+
     private final CreatorProfileRepository creatorProfileRepository;
     private final ContentPostRepository contentPostRepository;
-    private final ContentPostService contentPostService;
+    private final MarketplaceProductRepository productRepository;
+    private final CreatorPortfolioService creatorPortfolioService;
     private final ObjectMapper objectMapper;
+    private final CreatorReviewService creatorReviewService;
+    private final CreatorFollowService creatorFollowService;
+    private final CreatorFollowRepository creatorFollowRepository;
 
     @Transactional(readOnly = true)
-    public Page<CreatorProfileResponse> getCreators(String niche, Boolean verified, boolean authenticated,
-                                                    Pageable pageable) {
-        String nicheFilter = niche != null && !niche.isBlank() ? niche.trim() : null;
+    public Page<CreatorProfileResponse> getCreators(String specialite, Boolean verified, Boolean available,
+                                                    UUID viewerUserId, Pageable pageable) {
+        String specialiteFilter = specialite != null && !specialite.isBlank() ? specialite.trim() : null;
 
-        return creatorProfileRepository.findForMarketplace(nicheFilter, verified, pageable)
-                .map(profile -> toCreatorCard(profile, authenticated));
+        Page<CreatorProfile> page = creatorProfileRepository.findForMarketplace(specialiteFilter, verified, available, pageable);
+        List<UUID> creatorIds = page.getContent().stream().map(p -> p.getUser().getId()).toList();
+        Set<UUID> followedIds = creatorFollowService.getFollowedCreatorIds(viewerUserId, creatorIds);
+        Map<UUID, Long> followerCounts = creatorFollowService.getFollowerCounts(creatorIds);
+
+        return page.map(profile -> toCreatorCard(
+                profile,
+                viewerUserId != null,
+                followerCounts.getOrDefault(profile.getUser().getId(), 0L),
+                followedIds.contains(profile.getUser().getId())));
     }
 
     @Transactional(readOnly = true)
-    public Page<CreatorProfileResponse> searchCreators(String keyword, boolean authenticated, Pageable pageable) {
+    public Page<CreatorProfileResponse> searchCreators(String keyword, Boolean available, UUID viewerUserId,
+                                                       Pageable pageable) {
+        Page<CreatorProfile> page;
         if (keyword == null || keyword.isBlank()) {
-            return creatorProfileRepository.findForMarketplace(null, null, pageable)
-                    .map(profile -> toCreatorCard(profile, authenticated));
+            page = creatorProfileRepository.findForMarketplace(null, null, available, pageable);
+        } else {
+            page = creatorProfileRepository.searchByBioOrSpecialite(keyword.trim(), available, pageable);
         }
-        return creatorProfileRepository.searchByBioOrNiche(keyword.trim(), pageable)
-                .map(profile -> toCreatorCard(profile, authenticated));
+
+        List<UUID> creatorIds = page.getContent().stream().map(p -> p.getUser().getId()).toList();
+        Set<UUID> followedIds = creatorFollowService.getFollowedCreatorIds(viewerUserId, creatorIds);
+        Map<UUID, Long> followerCounts = creatorFollowService.getFollowerCounts(creatorIds);
+
+        return page.map(profile -> toCreatorCard(
+                profile,
+                viewerUserId != null,
+                followerCounts.getOrDefault(profile.getUser().getId(), 0L),
+                followedIds.contains(profile.getUser().getId())));
     }
 
     @Transactional(readOnly = true)
-    public CreatorProfileResponse getCreatorPublicProfile(UUID userId, boolean authenticated) {
+    public CreatorProfileResponse getCreatorPublicProfile(UUID userId, UUID viewerUserId) {
         CreatorProfile profile = creatorProfileRepository.findByUserIdAndUserDeletedAtIsNull(userId)
                 .orElseThrow(() -> new BusinessException("CREATOR_NOT_FOUND",
                         "Créateur introuvable : " + userId));
 
         User user = profile.getUser();
-        long portfolioCount = contentPostRepository.countByCreator_Id(userId);
+        long portfolioCount = creatorPortfolioService.countPublicCuratedPosts(userId);
+        long contentCount = contentPostRepository.countByCreator_Id(userId);
+        long productCount = productRepository.countByCreator_IdAndIsPublishedTrue(userId);
 
-        List<ContentPostResponse> recent = contentPostRepository
-                .findByCreator_IdAndIsPublicTrueOrderByCreatedAtDesc(userId, PageRequest.of(0, 6))
-                .getContent()
-                .stream()
-                .map(p -> contentPostService.toResponse(p, portfolioCount))
-                .toList();
+        List<ContentPostResponse> portfolioPosts = creatorPortfolioService.getPublicCuratedPosts(userId);
 
-        List<SocialLink> links = authenticated ? parseSocialLinks(profile.getSocialLinks()) : List.of();
-        String phone = authenticated && user.getPhone() != null ? user.getPhone() : null;
+        boolean authenticated = viewerUserId != null;
+        ResolvedPublicContact contact = resolvePublicContact(profile, user, authenticated);
 
-        return new CreatorProfileResponse(
-                user.getId(),
-                user.getFullName(),
-                user.getAvatarUrl(),
-                phone,
-                profile.getBio(),
-                profile.getNiche(),
-                profile.getWebsiteUrl(),
-                links,
-                Boolean.TRUE.equals(profile.getIsVerified()),
+        Double averageRating = creatorReviewService.getReputation(userId, 0).averageRating();
+        long followerCount = creatorFollowService.getFollowerCount(userId);
+        boolean isFollowing = creatorFollowService.isFollowing(viewerUserId, userId);
+
+        return buildResponse(
+                profile,
+                user,
+                contact,
                 portfolioCount,
-                null,
-                recent
-        );
+                contentCount,
+                productCount,
+                averageRating,
+                followerCount,
+                isFollowing,
+                portfolioPosts);
     }
 
-    private CreatorProfileResponse toCreatorCard(CreatorProfile profile, boolean authenticated) {
+    @Transactional(readOnly = true)
+    public Page<CreatorProfileResponse> getFollowingCreators(UUID followerId, Pageable pageable) {
+        return creatorFollowRepository.findByFollower_IdOrderByCreatedAtDesc(followerId, pageable)
+                .map(follow -> {
+                    UUID creatorId = follow.getCreator().getId();
+                    return getCreatorPublicProfile(creatorId, followerId);
+                });
+    }
+
+    private CreatorProfileResponse toCreatorCard(
+            CreatorProfile profile,
+            boolean authenticated,
+            long followerCount,
+            boolean isFollowing) {
         User user = profile.getUser();
-        long portfolioCount = contentPostRepository.countByCreator_Id(user.getId());
+        UUID userId = user.getId();
+        long portfolioCount = creatorPortfolioService.countPublicCuratedPosts(userId);
+        long contentCount = contentPostRepository.countByCreator_Id(userId);
+        long productCount = productRepository.countByCreator_IdAndIsPublishedTrue(userId);
 
-        List<SocialLink> links = authenticated ? parseSocialLinks(profile.getSocialLinks()) : List.of();
-        String phone = authenticated && user.getPhone() != null ? user.getPhone() : null;
+        ResolvedPublicContact contact = resolvePublicContact(profile, user, authenticated);
+        Double averageRating = creatorReviewService.getReputation(userId, 0).averageRating();
 
+        return buildResponse(
+                profile,
+                user,
+                contact,
+                portfolioCount,
+                contentCount,
+                productCount,
+                averageRating,
+                followerCount,
+                isFollowing,
+                List.of());
+    }
+
+    private CreatorProfileResponse buildResponse(
+            CreatorProfile profile,
+            User user,
+            ResolvedPublicContact contact,
+            long portfolioCount,
+            long contentCount,
+            long productCount,
+            Double averageRating,
+            long followerCount,
+            boolean isFollowing,
+            List<ContentPostResponse> portfolioPosts) {
         return new CreatorProfileResponse(
                 user.getId(),
                 user.getFullName(),
                 user.getAvatarUrl(),
-                phone,
+                profile.getCoverUrl(),
+                profile.getCoverObjectPositionY() != null ? profile.getCoverObjectPositionY() : 50,
+                contact.phone(),
                 profile.getBio(),
-                profile.getNiche(),
-                profile.getWebsiteUrl(),
-                links,
+                profile.getSpecialite(),
+                contact.websiteUrl(),
+                contact.socialLinks(),
                 Boolean.TRUE.equals(profile.getIsVerified()),
+                Boolean.TRUE.equals(profile.getIsAvailable()),
                 portfolioCount,
-                null,
-                Collections.emptyList()
+                contentCount,
+                productCount,
+                averageRating,
+                profile.getStudioHeaderLayout() != null ? profile.getStudioHeaderLayout() : "BANNER",
+                profile.getStudioHeaderContentStyle() != null ? profile.getStudioHeaderContentStyle() : "DEFAULT",
+                profile.getStudioTabNavAlign() != null ? profile.getStudioTabNavAlign() : "LEFT",
+                profile.getLocationCity(),
+                profile.getLocationCountry(),
+                portfolioPosts.isEmpty() ? portfolioPosts : List.copyOf(portfolioPosts),
+                followerCount,
+                isFollowing,
+                contact.contactEmail(),
+                contact.availabilityHours(),
+                contact.contactAddress(),
+                contact.membersOnlyContactAvailable(),
+                contact.languages(),
+                contact.ctaLabel(),
+                contact.ctaUrl(),
+                contact.timezoneId(),
+                contact.whyMeBlocks(),
+                contact.experienceBlocks(),
+                contact.yearsOfExperience(),
+                contact.strengthsToolsMastered(),
+                profile.getProfileVisits() != null ? profile.getProfileVisits().longValue() : 0L,
+                contact.gender(),
+                contact.spokenLanguages(),
+                contact.profileServices(),
+                contact.faqItems(),
+                contact.profileLinks(),
+                user.getCreatedAt(),
+                contact.responseTimeLabel(),
+                contact.responseTimeSampleCount(),
+                portfolioPosts.isEmpty() ? List.of() : List.copyOf(portfolioPosts),
+                PortfolioSettingsSupport.read(profile)
         );
     }
 
-    private List<SocialLink> parseSocialLinks(String json) {
-        if (json == null || json.isBlank()) {
-            return List.of();
+    private ResolvedPublicContact resolvePublicContact(CreatorProfile profile, User user, boolean authenticated) {
+        ContactVisibilitySettings visibility = ContactVisibilitySettings.fromJson(
+                objectMapper, profile.getContactVisibility());
+
+        List<ProfileLinkDto> allLinks = profile.getProfileLinks() != null ? profile.getProfileLinks() : List.of();
+        List<SocialLink> allSocial = extractSocialLinks(allLinks, profile.getSocialLinks());
+        String website = firstNonBlank(extractWebsite(allLinks), blankToNull(profile.getWebsiteUrl()));
+        String phone = firstNonBlank(profile.getContactPhone(), user.getPhone());
+        String email = blankToNull(profile.getContactEmail());
+        String availability = blankToNull(profile.getAvailabilityHours());
+        String address = blankToNull(profile.getContactAddress());
+        List<String> spoken = profile.getSpokenLanguages() != null ? profile.getSpokenLanguages() : List.of();
+        String languagesLegacy = !spoken.isEmpty()
+                ? String.join(", ", spoken)
+                : blankToNull(profile.getLanguages());
+        String ctaLabel = firstNonBlank(extractCtaLabel(allLinks), blankToNull(profile.getCtaLabel()));
+        String ctaUrl = firstNonBlank(extractCtaUrl(allLinks), blankToNull(profile.getCtaUrl()));
+        boolean hasCta = ctaLabel != null || ctaUrl != null;
+        List<ProfileMediaBlock> whyMeBlocks = profile.getWhyMeBlocks() != null
+                ? profile.getWhyMeBlocks() : List.of();
+        List<ProfileMediaBlock> experienceBlocks = profile.getExperienceBlocks() != null
+                ? profile.getExperienceBlocks() : List.of();
+        Integer years = profile.getYearsOfExperience();
+        List<String> strengths = profile.getStrengthsToolsMastered() != null
+                ? profile.getStrengthsToolsMastered() : List.of();
+        List<ProfileServiceDto> services = profile.getProfileServices() != null
+                ? profile.getProfileServices() : List.of();
+        List<FaqItemDto> faq = profile.getFaqItems() != null ? profile.getFaqItems() : List.of();
+        String gender = ProfileExtensionsSupport.normalizeGender(profile.getGender());
+        String responseLabel = CreatorResponseTimeService.formatResponseTimeLabel(
+                profile.getAvgResponseTimeSeconds(), profile.getResponseTimeSampleCount());
+        Integer responseSampleCount = profile.getResponseTimeSampleCount();
+
+        boolean hasWhyMe = !whyMeBlocks.isEmpty();
+        boolean hasExperience = !experienceBlocks.isEmpty();
+        boolean hasYears = years != null;
+        boolean hasStrengths = strengths.stream().anyMatch(s -> s != null && !s.isBlank());
+        boolean hasServices = !services.isEmpty();
+        boolean hasFaq = !faq.isEmpty();
+        boolean hasLinks = !allLinks.isEmpty();
+        boolean hasSpoken = !spoken.isEmpty();
+        boolean hasResponseTime = responseLabel != null;
+
+        boolean membersOnlyContactAvailable = !authenticated && (
+                hasMembersOnlyValue(visibility.email(), email)
+                        || hasMembersOnlyValue(visibility.phone(), phone)
+                        || hasMembersOnlyValue(visibility.availability(), availability)
+                        || hasMembersOnlyValue(visibility.address(), address)
+                        || hasMembersOnlyValue(visibility.website(), website)
+                        || hasMembersOnlyValue(visibility.languages(), languagesLegacy)
+                        || (visibility.cta() == ContactVisibilityLevel.MEMBERS && hasCta)
+                        || (visibility.social() == ContactVisibilityLevel.MEMBERS && !allSocial.isEmpty())
+                        || (visibility.whyMe() == ContactVisibilityLevel.MEMBERS && hasWhyMe)
+                        || (visibility.experience() == ContactVisibilityLevel.MEMBERS && hasExperience)
+                        || (visibility.yearsOfExperience() == ContactVisibilityLevel.MEMBERS && hasYears)
+                        || (visibility.strengthsTools() == ContactVisibilityLevel.MEMBERS && hasStrengths)
+                        || (visibility.services() == ContactVisibilityLevel.MEMBERS && hasServices)
+                        || (visibility.faq() == ContactVisibilityLevel.MEMBERS && hasFaq)
+                        || (visibility.links() == ContactVisibilityLevel.MEMBERS && hasLinks)
+                        || (visibility.gender() == ContactVisibilityLevel.MEMBERS && gender != null)
+                        || (visibility.spokenLanguages() == ContactVisibilityLevel.MEMBERS && hasSpoken)
+                        || (visibility.responseTime() == ContactVisibilityLevel.MEMBERS && hasResponseTime)
+        );
+
+        boolean showAvailability = visibility.availability().visibleTo(authenticated) && availability != null;
+        boolean showLinks = visibility.links().visibleTo(authenticated);
+        boolean showSocial = visibility.social().visibleTo(authenticated);
+        boolean showWebsite = visibility.website().visibleTo(authenticated);
+        boolean showCta = visibility.cta().visibleTo(authenticated);
+
+        List<ProfileLinkDto> visibleLinks = showLinks ? allLinks : List.of();
+        List<SocialLink> visibleSocial = showSocial ? allSocial : List.of();
+
+        return new ResolvedPublicContact(
+                showWebsite ? website : null,
+                visibleSocial,
+                visibility.phone().visibleTo(authenticated) ? phone : null,
+                visibility.email().visibleTo(authenticated) ? email : null,
+                showAvailability ? availability : null,
+                visibility.address().visibleTo(authenticated) ? address : null,
+                visibility.languages().visibleTo(authenticated) ? languagesLegacy : null,
+                showCta ? ctaLabel : null,
+                showCta ? ctaUrl : null,
+                showAvailability ? blankToNull(profile.getTimezoneId()) : null,
+                visibility.whyMe().visibleTo(authenticated) && hasWhyMe ? whyMeBlocks : List.of(),
+                visibility.experience().visibleTo(authenticated) && hasExperience ? experienceBlocks : List.of(),
+                visibility.yearsOfExperience().visibleTo(authenticated) && hasYears ? years : null,
+                visibility.strengthsTools().visibleTo(authenticated) && hasStrengths ? strengths : List.of(),
+                visibility.gender().visibleTo(authenticated) ? gender : null,
+                visibility.spokenLanguages().visibleTo(authenticated) && hasSpoken ? spoken : List.of(),
+                visibility.services().visibleTo(authenticated) && hasServices ? services : List.of(),
+                visibility.faq().visibleTo(authenticated) && hasFaq ? faq : List.of(),
+                visibleLinks,
+                visibility.responseTime().visibleTo(authenticated) ? responseLabel : null,
+                visibility.responseTime().visibleTo(authenticated) ? responseSampleCount : null,
+                membersOnlyContactAvailable
+        );
+    }
+
+    private List<SocialLink> extractSocialLinks(List<ProfileLinkDto> links, String legacySocialJson) {
+        List<SocialLink> fromLinks = links.stream()
+                .filter(link -> link != null && "SOCIAL".equalsIgnoreCase(link.type()))
+                .filter(link -> link.url() != null && !link.url().isBlank())
+                .map(link -> new SocialLink(
+                        link.platform() != null ? link.platform() : link.label(),
+                        link.url().trim()))
+                .toList();
+        if (!fromLinks.isEmpty()) {
+            return fromLinks;
         }
-        try {
-            JsonNode root = objectMapper.readTree(json);
-            if (!root.isArray()) {
-                return List.of();
-            }
-            List<SocialLink> out = new ArrayList<>();
-            for (JsonNode n : root) {
-                String platform = "";
-                if (n.hasNonNull("platform")) {
-                    platform = n.get("platform").asText("");
-                } else if (n.hasNonNull("name")) {
-                    platform = n.get("name").asText("");
-                }
-                String url = n.path("url").asText("");
-                if (!url.isBlank()) {
-                    out.add(new SocialLink(platform, url));
-                }
-            }
-            return out;
-        } catch (Exception e) {
-            log.warn("Impossible de parser social_links JSON : {}", e.getMessage());
-            return List.of();
+        return SocialLinksJsonParser.parse(objectMapper, legacySocialJson);
+    }
+
+    private static String extractWebsite(List<ProfileLinkDto> links) {
+        return links.stream()
+                .filter(link -> link != null && "WEBSITE".equalsIgnoreCase(link.type()))
+                .map(ProfileLinkDto::url)
+                .filter(url -> url != null && !url.isBlank())
+                .map(String::trim)
+                .findFirst()
+                .orElse(null);
+    }
+
+    private static String extractCtaLabel(List<ProfileLinkDto> links) {
+        return links.stream()
+                .filter(link -> link != null && "CTA".equalsIgnoreCase(link.type()))
+                .map(ProfileLinkDto::label)
+                .filter(label -> label != null && !label.isBlank())
+                .map(String::trim)
+                .findFirst()
+                .orElse(null);
+    }
+
+    private static String extractCtaUrl(List<ProfileLinkDto> links) {
+        return links.stream()
+                .filter(link -> link != null && "CTA".equalsIgnoreCase(link.type()))
+                .map(ProfileLinkDto::url)
+                .filter(url -> url != null && !url.isBlank())
+                .map(String::trim)
+                .findFirst()
+                .orElse(null);
+    }
+
+    private static boolean hasMembersOnlyValue(ContactVisibilityLevel level, String value) {
+        return level == ContactVisibilityLevel.MEMBERS && value != null && !value.isBlank();
+    }
+
+    private static String blankToNull(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
         }
+        return value.trim();
+    }
+
+    private static String firstNonBlank(String primary, String fallback) {
+        if (primary != null && !primary.isBlank()) {
+            return primary.trim();
+        }
+        if (fallback != null && !fallback.isBlank()) {
+            return fallback.trim();
+        }
+        return null;
     }
 }

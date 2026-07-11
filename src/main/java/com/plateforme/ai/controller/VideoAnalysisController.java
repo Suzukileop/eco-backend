@@ -44,7 +44,8 @@ public class VideoAnalysisController {
     @PostMapping("/analyze/url")
     public ResponseEntity<VideoAnalysisResponse> analyzeFromUrl(@Valid @RequestBody AnalyzeUrlRequest request) {
         UUID userId = currentUserId();
-        VideoAnalysisResponse response = videoAnalysisService.startAnalysis(userId, request.videoUrl());
+        VideoAnalysisResponse response = videoAnalysisService.startAnalysis(
+                userId, request.videoUrl(), request.imagesPerSegment());
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(response);
     }
 
@@ -54,9 +55,12 @@ public class VideoAnalysisController {
             @ApiResponse(responseCode = "400", description = "Fichier invalide ou crédits insuffisants")
     })
     @PostMapping(value = "/analyze/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    public ResponseEntity<VideoAnalysisResponse> analyzeFromUpload(@RequestPart("file") MultipartFile file) {
+    public ResponseEntity<VideoAnalysisResponse> analyzeFromUpload(
+            @RequestPart("file") MultipartFile file,
+            @RequestParam(value = "imagesPerSegment", required = false) Integer imagesPerSegment) {
         UUID userId = currentUserId();
-        VideoAnalysisResponse response = videoAnalysisService.uploadAndStartAnalysis(userId, file);
+        VideoAnalysisResponse response = videoAnalysisService.uploadAndStartAnalysis(
+                userId, file, imagesPerSegment);
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(response);
     }
 
@@ -121,7 +125,7 @@ public class VideoAnalysisController {
             @PathVariable UUID id,
             @Valid @RequestBody GenerateVideoRequest request) {
         SegmentResponse response = videoAnalysisService.generateVideoBackground(
-                currentUserId(), id, request.durationSeconds());
+                currentUserId(), id, request.durationSeconds(), request.videoPrompt(), request.aspectRatio());
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(response);
     }
 

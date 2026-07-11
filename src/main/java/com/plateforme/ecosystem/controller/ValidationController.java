@@ -41,6 +41,17 @@ public class ValidationController {
         return ResponseEntity.ok(validationService.validateModel(id, clientId, dto));
     }
 
+    @Operation(summary = "Ignorer la validation modèle et passer au paiement")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Étape ignorée — paiement disponible"),
+            @ApiResponse(responseCode = "400", description = "Statut invalide")
+    })
+    @PostMapping("/my-requests/{id}/skip-model-validation")
+    public ResponseEntity<NicheRequestResponse> skipModelValidation(@PathVariable UUID id) {
+        UUID clientId = getCurrentUserId();
+        return ResponseEntity.ok(validationService.skipModelValidation(id, clientId));
+    }
+
     private UUID getCurrentUserId() {
         User user = (User) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
         return user.getId();

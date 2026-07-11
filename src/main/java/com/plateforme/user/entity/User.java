@@ -32,8 +32,14 @@ public class User implements UserDetails {
     @Column(unique = true, nullable = false)
     private String email;
 
-    @Column(name = "password_hash", nullable = false)
+    @Column(name = "password_hash")
     private String passwordHash;
+
+    @Column(name = "auth_provider", nullable = false, length = 20)
+    private String authProvider = "LOCAL";
+
+    @Column(name = "provider_user_id", length = 255)
+    private String providerUserId;
 
     @Column(name = "full_name", length = 150)
     private String fullName;
