@@ -4,6 +4,7 @@ import com.plateforme.user.dto.FaqItemDto;
 import com.plateforme.user.dto.ProfileLinkDto;
 import com.plateforme.user.dto.ProfileMediaBlock;
 import com.plateforme.user.dto.ProfileServiceDto;
+import com.plateforme.user.dto.ProfileStrengthToolDto;
 import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -151,7 +152,7 @@ public class CreatorProfile {
 
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "strengths_tools_mastered", columnDefinition = "jsonb", nullable = false)
-    private List<String> strengthsToolsMastered = new ArrayList<>();
+    private List<ProfileStrengthToolDto> strengthsToolsMastered = new ArrayList<>();
 
     @Column(name = "profile_visits", nullable = false)
     private Integer profileVisits = 0;

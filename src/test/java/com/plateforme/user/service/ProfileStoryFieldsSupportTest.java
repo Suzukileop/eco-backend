@@ -2,6 +2,7 @@ package com.plateforme.user.service;
 
 import com.plateforme.shared.exception.BusinessException;
 import com.plateforme.user.dto.ProfileMediaBlock;
+import com.plateforme.user.dto.ProfileStrengthToolDto;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -46,10 +47,18 @@ class ProfileStoryFieldsSupportTest {
   @Test
   @DisplayName("normalizeStrengths trims and deduplicates")
   void normalizeStrengths_dedupes() {
-    List<String> result = ProfileStoryFieldsSupport.normalizeStrengths(
-        List.of(" Premiere ", "Premiere", "React")
+    List<ProfileStrengthToolDto> result = ProfileStoryFieldsSupport.normalizeStrengths(
+        List.of(
+            new ProfileStrengthToolDto(" Premiere ", "Main editor"),
+            new ProfileStrengthToolDto("Premiere", "Ignored duplicate"),
+            new ProfileStrengthToolDto("React", null)
+        )
     );
-    assertEquals(List.of("Premiere", "React"), result);
+    assertEquals(2, result.size());
+    assertEquals("Premiere", result.get(0).name());
+    assertEquals("Main editor", result.get(0).description());
+    assertEquals("React", result.get(1).name());
+    assertNull(result.get(1).description());
   }
 
   @Test

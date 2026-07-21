@@ -14,6 +14,7 @@ import com.plateforme.user.dto.FaqItemDto;
 import com.plateforme.user.dto.ProfileLinkDto;
 import com.plateforme.user.dto.ProfileMediaBlock;
 import com.plateforme.user.dto.ProfileServiceDto;
+import com.plateforme.user.dto.ProfileStrengthToolDto;
 import com.plateforme.user.entity.CreatorProfile;
 import com.plateforme.user.entity.User;
 import com.plateforme.user.repository.CreatorFollowRepository;
@@ -55,7 +56,7 @@ public class MarketplaceService {
             List<ProfileMediaBlock> whyMeBlocks,
             List<ProfileMediaBlock> experienceBlocks,
             Integer yearsOfExperience,
-            List<String> strengthsToolsMastered,
+            List<ProfileStrengthToolDto> strengthsToolsMastered,
             String gender,
             List<String> spokenLanguages,
             List<ProfileServiceDto> profileServices,
@@ -267,7 +268,7 @@ public class MarketplaceService {
         List<ProfileMediaBlock> experienceBlocks = profile.getExperienceBlocks() != null
                 ? profile.getExperienceBlocks() : List.of();
         Integer years = profile.getYearsOfExperience();
-        List<String> strengths = profile.getStrengthsToolsMastered() != null
+        List<ProfileStrengthToolDto> strengths = profile.getStrengthsToolsMastered() != null
                 ? profile.getStrengthsToolsMastered() : List.of();
         List<ProfileServiceDto> services = profile.getProfileServices() != null
                 ? profile.getProfileServices() : List.of();
@@ -280,7 +281,8 @@ public class MarketplaceService {
         boolean hasWhyMe = !whyMeBlocks.isEmpty();
         boolean hasExperience = !experienceBlocks.isEmpty();
         boolean hasYears = years != null;
-        boolean hasStrengths = strengths.stream().anyMatch(s -> s != null && !s.isBlank());
+        boolean hasStrengths = strengths.stream()
+                .anyMatch(s -> s != null && s.name() != null && !s.name().isBlank());
         boolean hasServices = !services.isEmpty();
         boolean hasFaq = !faq.isEmpty();
         boolean hasLinks = !allLinks.isEmpty();

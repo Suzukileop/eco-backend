@@ -80,7 +80,7 @@ public record UpdateCreatorProfileDto(
         @Max(80)
         Integer yearsOfExperience,
 
-        List<String> strengthsToolsMastered,
+        List<ProfileStrengthToolDto> strengthsToolsMastered,
 
         @Size(max = 50)
         String gender,

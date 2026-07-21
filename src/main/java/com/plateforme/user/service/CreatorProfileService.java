@@ -10,6 +10,7 @@ import com.plateforme.user.dto.FaqItemDto;
 import com.plateforme.user.dto.ProfileLinkDto;
 import com.plateforme.user.dto.ProfileMediaBlock;
 import com.plateforme.user.dto.ProfileServiceDto;
+import com.plateforme.user.dto.ProfileStrengthToolDto;
 import com.plateforme.user.dto.UpdateCreatorProfileDto;
 import com.plateforme.user.entity.CreatorProfile;
 import com.plateforme.user.entity.User;
@@ -266,7 +267,7 @@ public class CreatorProfileService {
         return blocks != null ? blocks : List.of();
     }
 
-    private static List<String> safeStrengths(List<String> strengths) {
+    private static List<ProfileStrengthToolDto> safeStrengths(List<ProfileStrengthToolDto> strengths) {
         return strengths != null ? strengths : List.of();
     }
 

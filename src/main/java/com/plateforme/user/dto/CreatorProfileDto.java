@@ -37,7 +37,7 @@ public record CreatorProfileDto(
         List<ProfileMediaBlock> whyMeBlocks,
         List<ProfileMediaBlock> experienceBlocks,
         Integer yearsOfExperience,
-        List<String> strengthsToolsMastered,
+        List<ProfileStrengthToolDto> strengthsToolsMastered,
         CreatorReputationDto reputation,
         long profileVisits,
         String gender,

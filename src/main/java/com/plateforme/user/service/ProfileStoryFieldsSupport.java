@@ -4,6 +4,7 @@ import com.plateforme.shared.exception.BusinessException;
 import com.plateforme.shared.util.OwnedMediaUrlValidator;
 import com.plateforme.user.dto.ExperienceProofLink;
 import com.plateforme.user.dto.ProfileMediaBlock;
+import com.plateforme.user.dto.ProfileStrengthToolDto;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -23,6 +24,7 @@ public final class ProfileStoryFieldsSupport {
     static final int MAX_ORGANIZATION_LENGTH = 120;
     static final int MAX_STRENGTHS = 12;
     static final int MAX_STRENGTH_LENGTH = 80;
+    static final int MAX_STRENGTH_DESCRIPTION_LENGTH = 280;
     static final int MIN_YEARS = 0;
     static final int MAX_YEARS = 80;
 
@@ -264,30 +266,41 @@ public final class ProfileStoryFieldsSupport {
         return List.copyOf(normalized);
     }
 
-    static List<String> normalizeStrengths(List<String> raw) {
+    static List<ProfileStrengthToolDto> normalizeStrengths(List<ProfileStrengthToolDto> raw) {
         if (raw == null || raw.isEmpty()) {
             return List.of();
         }
-        Set<String> unique = new LinkedHashSet<>();
-        for (String item : raw) {
+        List<ProfileStrengthToolDto> normalized = new ArrayList<>();
+        Set<String> uniqueKeys = new LinkedHashSet<>();
+        for (ProfileStrengthToolDto item : raw) {
             if (item == null) {
                 continue;
             }
-            String trimmed = item.trim();
-            if (trimmed.isEmpty()) {
+            String name = item.name() != null ? item.name().trim() : "";
+            if (name.isEmpty()) {
                 continue;
             }
-            if (trimmed.length() > MAX_STRENGTH_LENGTH) {
+            if (name.length() > MAX_STRENGTH_LENGTH) {
                 throw new BusinessException("STRENGTH_TOO_LONG",
                         "Each strength must be at most " + MAX_STRENGTH_LENGTH + " characters.");
             }
-            unique.add(trimmed);
-            if (unique.size() > MAX_STRENGTHS) {
+            String key = name.toLowerCase(Locale.ROOT);
+            if (!uniqueKeys.add(key)) {
+                continue;
+            }
+            String description = blankToNull(item.description());
+            if (description != null && description.length() > MAX_STRENGTH_DESCRIPTION_LENGTH) {
+                throw new BusinessException("STRENGTH_DESCRIPTION_TOO_LONG",
+                        "Each strength description must be at most "
+                                + MAX_STRENGTH_DESCRIPTION_LENGTH + " characters.");
+            }
+            normalized.add(new ProfileStrengthToolDto(name, description));
+            if (normalized.size() > MAX_STRENGTHS) {
                 throw new BusinessException("TOO_MANY_STRENGTHS",
                         "A maximum of " + MAX_STRENGTHS + " strengths is allowed.");
             }
         }
-        return List.copyOf(unique);
+        return List.copyOf(normalized);
     }
 
     static Integer normalizeYears(Integer years) {
@@ -312,7 +325,8 @@ public final class ProfileStoryFieldsSupport {
         return blocks != null && !blocks.isEmpty();
     }
 
-    static boolean hasStrengths(List<String> strengths) {
-        return strengths != null && strengths.stream().anyMatch(s -> s != null && !s.isBlank());
+    static boolean hasStrengths(List<ProfileStrengthToolDto> strengths) {
+        return strengths != null && strengths.stream()
+                .anyMatch(s -> s != null && s.name() != null && !s.name().isBlank());
     }
 }

@@ -4,6 +4,7 @@ import com.plateforme.user.dto.FaqItemDto;
 import com.plateforme.user.dto.ProfileLinkDto;
 import com.plateforme.user.dto.ProfileMediaBlock;
 import com.plateforme.user.dto.ProfileServiceDto;
+import com.plateforme.user.dto.ProfileStrengthToolDto;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -46,7 +47,7 @@ public record CreatorProfileResponse(
         List<ProfileMediaBlock> whyMeBlocks,
         List<ProfileMediaBlock> experienceBlocks,
         Integer yearsOfExperience,
-        List<String> strengthsToolsMastered,
+        List<ProfileStrengthToolDto> strengthsToolsMastered,
         long profileVisits,
         String gender,
         List<String> spokenLanguages,
